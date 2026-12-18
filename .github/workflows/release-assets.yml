@@ -37,7 +37,7 @@ env:
 permissions:
   contents: write
   # 发布后触发官网重新部署（gh workflow run pages.yml）。
-  actions: write
+  actions: read
 
 # 同一个 tag 的两轮不要并发上传附件。
 concurrency:
@@ -65,12 +65,17 @@ jobs:
         run: node scripts/release-meta.mjs check "$RELEASE_TAG"
 
       - name: Prepare release notes
+        env:
+          HAS_SIGNING: ${{ secrets.MACOS_SIGNING_IDENTITY != '' }}
         shell: bash
         run: |
           set -euo pipefail
           if ! node scripts/release-meta.mjs notes "$RELEASE_TAG" > notes.md; then
             echo "::warning::CHANGELOG.md 里没有 ${RELEASE_TAG#v} 这一节，改用 GitHub 自动生成的说明"
             gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body > notes.md
+          fi
+          if [[ "$HAS_SIGNING" != true ]]; then
+            printf '\n\n**macOS** 本版采用 ad-hoc 临时签名，未经 Apple Developer ID 签名和公证。macOS 可能阻止打开。\n' >> notes.md
           fi
           cat notes.md
 
@@ -82,13 +87,13 @@ jobs:
           state=$(gh release view "$RELEASE_TAG" --json isDraft -q .isDraft 2>/dev/null || echo missing)
           case "$state" in
             missing)
-              gh release create "$RELEASE_TAG" --draft --verify-tag --title "Codex++ $RELEASE_TAG" --notes-file notes.md
+              gh release create "$RELEASE_TAG" --draft --verify-tag --title "Codex++ $RELEASE_TAG Ad-Free" --notes-file notes.md
               echo "is_draft=true" >> "$GITHUB_OUTPUT"
               ;;
             true)
               # 事先手动建好的草稿：推 tag 时以 CHANGELOG 为准刷新说明；补跑时保留手改过的说明。
               if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-                gh release edit "$RELEASE_TAG" --tag "$RELEASE_TAG" --verify-tag --title "Codex++ $RELEASE_TAG" --notes-file notes.md
+                gh release edit "$RELEASE_TAG" --tag "$RELEASE_TAG" --verify-tag --title "Codex++ $RELEASE_TAG Ad-Free" --notes-file notes.md
               fi
               echo "is_draft=true" >> "$GITHUB_OUTPUT"
               ;;
@@ -304,6 +309,7 @@ jobs:
     # macos-14 镜像 2026-11-02 退役，期间还有计划性停机（任务分配 runner 前就被取消）。
     runs-on: macos-15
     env:
+      HAS_SIGNING: ${{ secrets.MACOS_SIGNING_IDENTITY != '' }}
       # 与 Info.plist 的 LSMinimumSystemVersion 一致，不随 runner 的 SDK 抬高 C 依赖的最低系统版本。
       MACOSX_DEPLOYMENT_TARGET: "12.0"
     steps:
@@ -313,6 +319,7 @@ jobs:
           ref: ${{ env.RELEASE_TAG }}
 
       - name: Import Developer ID certificate
+        if: env.HAS_SIGNING == 'true'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -337,6 +344,7 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12"
 
       - name: Install Developer ID intermediate certificate
+        if: env.HAS_SIGNING == 'true'
         run: |
           set -euo pipefail
           # runner 的系统钥匙串里没有 Developer ID G2 中间证书，
@@ -349,6 +357,7 @@ jobs:
           security find-identity -v -p codesigning
 
       - name: Store notarization credentials
+        if: env.HAS_SIGNING == 'true'
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -385,15 +394,13 @@ jobs:
       - name: Build universal macOS DMG
         env:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          MACOS_NOTARY_PROFILE: codexplusplus-notary
           # 两个架构已由 macos-build 并行编好，这里只 lipo 合并、签名、公证、打 DMG。
           UNIVERSAL_SKIP_BUILD: "1"
         run: |
-          # 发版流水线必须真的签名，凭据缺失就直接失败，不要静默退回 ad-hoc
-          # 然后发一个用户打不开的包出去。
-          if [ -z "${MACOS_SIGNING_IDENTITY:-}" ]; then
-            echo "error: MACOS_SIGNING_IDENTITY 未配置，拒绝产出未签名的发布包" >&2
-            exit 1
+          if [[ "$HAS_SIGNING" == true ]]; then
+            export MACOS_NOTARY_PROFILE=codexplusplus-notary
+          else
+            echo "::notice::Ad-Free macOS build uses ad-hoc signing without Apple notarization."
           fi
           VERSION="${RELEASE_TAG#v}"
           VERSION="${VERSION#V}"
@@ -424,19 +431,16 @@ jobs:
             fi
             test "$(/usr/libexec/PlistBuddy -c 'Print :CodexPlusUnifiedApp' "$app/Contents/Info.plist")" = "true"
             plutil -lint "$app/Contents/Info.plist" >/dev/null
-            codesign -dv "$app" >/dev/null 2>&1
+            codesign --verify --deep --strict "$app"
             # 真签名时额外校验签名有效性与 Gatekeeper 判定，防止"签了但无效"混过去。
             if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-              codesign --verify --deep --strict "$app"
               spctl --assess --type execute "$app"
             fi
             echo "verified: $app"
           done
 
       - name: Verify DMG notarization
-        # 不加 if 条件：Build macOS DMG 已在凭据缺失时直接失败，
-        # 能走到这里就必然签名并公证过。此前用 if: env.MACOS_SIGNING_IDENTITY
-        # 判断，但该变量只存在于上一步的 env 里，这一步读不到，会永远跳过。
+        if: env.HAS_SIGNING == 'true'
         run: |
           set -euo pipefail
           for dmg in dist/macos/*.dmg; do
@@ -909,12 +913,3 @@ jobs:
             fi
             gh release edit "$TAG" --draft=false --prerelease=false --latest="$latest" --verify-tag --repo "$REPO"
           fi
-
-      - name: Refresh site
-        # 官网只列已发布的版本，发布后重跑一次官网部署把新版本放上去。
-        # GITHUB_TOKEN 做的发布不会触发其他工作流，workflow_dispatch 是例外。
-        if: needs.prepare.outputs.is_draft == 'true' && (github.event_name == 'push' || inputs.publish) && needs.windows-installer.result == 'success' && needs.macos-dmg.result == 'success'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: gh workflow run pages.yml --ref main --repo "$REPO"
