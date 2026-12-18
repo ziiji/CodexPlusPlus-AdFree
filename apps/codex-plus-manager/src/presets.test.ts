@@ -40,4 +40,15 @@ test("DeepSeek preset uses the official Responses integration", () => {
   assert.equal(preset.model, "deepseek-v4-flash");
   assert.deepEqual(preset.modelList, ["deepseek-v4-flash", "deepseek-v4-pro"]);
 });
+
+// GrooRoute 赞助已于 2026-10-15 到期：预设与推广链接一并下线。
+test("expired GrooRoute sponsor preset is removed", () => {
+  assert.equal(PRESETS.some((candidate) => candidate.id === "grooroute"), false);
+});
+
+test("sponsor presets are not built in", () => {
+  for (const id of ["jojocode-max", "runapi", "apikeyfun", "cccccc-api", "tokenmy", "vegaapi"]) {
+    assert.equal(PRESETS.some((candidate) => candidate.id === id), false, id);
+  }
+});
 });

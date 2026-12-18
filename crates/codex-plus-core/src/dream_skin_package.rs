@@ -16,6 +16,11 @@ const IMAGE_LIMIT: usize = 10 * 1024 * 1024;
 const LICENSE_LIMIT: usize = 65_536;
 const SIGNATURE_LIMIT: usize = 4096;
 
+// 包导入的 Dream Skin 兼容级别独立于 Codex++ 产品版本和 Codex Desktop build。
+// 与内置上游渲染资源及 Safe CSS 桥接同步（issue #2541）；提高前须验证配套能力。
+// 上游 v1.5.21 只改了 Windows 安装脚本，渲染脚本和 CSS 与 v1.5.20 相同，可直接放行（issue #3050）。
+pub const DREAM_SKIN_PACKAGE_CLIENT_VERSION: &str = "1.5.21";
+
 const ALLOWED_FILES: &[&str] = &[
     "manifest.json",
     "manifest.sig",
@@ -206,23 +211,74 @@ pub fn validate_safe_css(css: &str) -> anyhow::Result<()> {
 /// after validation so community rules cannot smuggle arbitrary declarations in.
 pub fn compile_safe_css(css: &str) -> anyhow::Result<String> {
     let rules = parse_safe_css(css)?;
+    let composer_base_borders = rules
+        .iter()
+        .filter(|rule| rule.part == "composer" && !rule.selector.contains(':'))
+        .flat_map(|rule| rule.declarations.iter().map(|(property, _)| *property))
+        .filter(|property| {
+            property.starts_with("border-")
+                && (property.ends_with("color")
+                    || property.ends_with("width")
+                    || property.ends_with("style"))
+        })
+        .collect::<HashSet<_>>();
     let mut compiled = String::from("@layer dreamskin-community {\n");
-    for rule in rules {
-        compiled.push_str("  ");
-        compiled.push_str(rule.selector);
-        compiled.push_str(" {\n");
-        for (property, value) in &rule.declarations {
-            compiled.push_str("    ");
-            compiled.push_str(property);
-            compiled.push_str(": ");
-            compiled.push_str(value);
-            compiled.push_str(" !important;\n");
-            if *property == "background-color" && matches!(rule.part, "sidebar" | "main" | "home") {
-                compiled.push_str("    background-image: none !important;\n");
+    for rule in &rules {
+        if rule
+            .declarations
+            .iter()
+            .any(|(property, _)| {
+                !is_shell_layout_property(property)
+                    && !is_dialog_backdrop_filter(rule.part, property)
+            })
+        {
+            compiled.push_str("  ");
+            compiled.push_str(rule.selector);
+            compiled.push_str(" {\n");
+            for (property, value) in &rule.declarations {
+                if is_shell_layout_property(property)
+                    || is_dialog_backdrop_filter(rule.part, property)
+                {
+                    continue;
+                }
+                compiled.push_str("    ");
+                compiled.push_str(property);
+                compiled.push_str(": ");
+                compiled.push_str(value);
+                compiled.push_str(" !important;\n");
+                if rule.part == "composer" && composer_base_borders.contains(property) {
+                    compiled.push_str(&format!(
+                        "    --ds-community-composer-{property}: {value} !important;\n"
+                    ));
+                }
+                if *property == "background-color" && matches!(rule.part, "sidebar" | "main" | "home") {
+                    compiled.push_str("    background-image: none !important;\n");
+                }
             }
+            compiled.push_str("  }\n");
         }
-        compiled.push_str("  }\n");
 
+        if let Some((_, value)) = rule
+            .declarations
+            .iter()
+            .find(|(property, _)| is_dialog_backdrop_filter(rule.part, property))
+        {
+            compiled.push_str(&format!(
+                "  {}{DIALOG_BACKDROP_FILTER_GUARD} {{\n    backdrop-filter: {value} !important;\n  }}\n",
+                rule.selector
+            ));
+        }
+        if rule.part == "home-hero"
+            && let Some((_, value)) = rule
+                .declarations
+                .iter()
+                .find(|(property, _)| *property == "font-size")
+        {
+            compiled.push_str(&format!(
+                "  {}::after {{\n    font-size: {value} !important;\n  }}\n",
+                rule.selector
+            ));
+        }
         if rule.part == "root" {
             let bridged = rule
                 .declarations
@@ -263,7 +319,60 @@ pub fn compile_safe_css(css: &str) -> anyhow::Result<String> {
         }
     }
     compiled.push_str("}\n");
+
+    // 仅编译主题显式声明的 Windows shell 几何属性。原生 utilities 的
+    // !important 优先于后声明的 community 层，故使用已有 theme 层覆盖。
+    // 其他外观声明仍在 community 层，非 Windows 平台不接收这些布局设置。
+    let mut shell_layout = String::new();
+    for rule in &rules {
+        let declarations = rule
+            .declarations
+            .iter()
+            .filter(|(property, _)| is_shell_layout_property(property))
+            .collect::<Vec<_>>();
+        if declarations.is_empty() {
+            continue;
+        }
+        shell_layout.push_str(&format!(
+            "  html[data-dream-skin=\"active\"][data-codex-os=\"win32\"] {} {{\n",
+            rule.selector
+        ));
+        for (property, value) in declarations {
+            shell_layout.push_str(&format!("    {property}: {value} !important;\n"));
+        }
+        shell_layout.push_str("  }\n");
+    }
+    if !shell_layout.is_empty() {
+        compiled.push_str("@layer theme {\n");
+        compiled.push_str(&shell_layout);
+        compiled.push_str("}\n");
+    }
     Ok(compiled)
+}
+
+// Codex 26.1117 的会话悬浮卡片把 role="dialog" 放在一个 0×0、贴在窗口左上角的
+// popover 宿主上，卡片本体是其中 position: fixed 的锚点定位子元素。宿主一旦带
+// backdrop-filter 就会成为子元素的包含块，锚点失效，卡片落到窗口左上角（#3228）。
+// 因此 dialog 的 backdrop-filter 不给“自身不做锚点定位的 popover 宿主”，
+// 普通弹窗和自身锚点定位的 popover 仍保留模糊效果。
+const DIALOG_BACKDROP_FILTER_GUARD: &str = ":not([popover]:not([data-anchor-positioning]))";
+
+fn is_dialog_backdrop_filter(part: &str, property: &str) -> bool {
+    part == "dialog" && property == "backdrop-filter"
+}
+
+fn is_shell_layout_property(property: &str) -> bool {
+    matches!(property, "margin-top" | "margin-inline-end" | "height")
+}
+
+fn validate_shell_layout_value(part: &str, property: &str, value: &str) -> bool {
+    match (part, property) {
+        ("sidebar", "margin-top") | ("header", "margin-inline-end") => {
+            zero_or_px(value, 0.0, 64.0)
+        }
+        ("header", "height") => numeric(value, "px", 32.0, 128.0),
+        _ => false,
+    }
 }
 
 #[derive(Debug)]
@@ -360,7 +469,8 @@ fn parse_safe_css(css: &str) -> anyhow::Result<Vec<SafeCssRule<'_>>> {
             if value.is_empty()
                 || value.chars().count() > 512
                 || value.contains(['{', '}', '<', '>', '!', ';'])
-                || !validate_property_value(property, value)
+                || !(validate_property_value(property, value)
+                    || validate_shell_layout_value(part, property, value))
             {
                 bail!("theme.css 属性值不受 Safe CSS 支持：{property}");
             }
@@ -917,10 +1027,12 @@ fn validate_manifest(manifest: &DreamSkinPackageManifest, platform: &str) -> any
     if !valid_semver(&manifest.version) || !valid_semver(&manifest.min_client_version) {
         bail!("manifest 版本号无效");
     }
-    if compare_semver(&manifest.min_client_version, "1.5.12").is_gt() {
+    if compare_semver(&manifest.min_client_version, DREAM_SKIN_PACKAGE_CLIENT_VERSION).is_gt() {
         bail!(
-            "主题包需要更新版本的 Dream Skin 协议：{}",
-            manifest.min_client_version
+            "主题包要求 Dream Skin 兼容版本 {}，当前支持 {}（Codex++ {}）。minClientVersion 应填写 Dream Skin 引擎版本，不是 Codex Desktop build；请使用兼容的主题包或联系发布者确认版本标注。",
+            manifest.min_client_version,
+            DREAM_SKIN_PACKAGE_CLIENT_VERSION,
+            crate::version::VERSION
         );
     }
     if manifest.platforms.is_empty()

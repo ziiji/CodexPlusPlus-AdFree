@@ -6,14 +6,9 @@
 // look the source text up in the English dictionary; otherwise we return the
 // original Chinese, so Chinese stays the zero-overhead default.
 //
-// Language is resolved once at module load. Many Chinese literals live in
-// module-level constants (route tables, preset labels, …) that evaluate a
-// single time at import, so a live in-place swap can't reach them. Switching
-// language therefore persists the choice and reloads the webview, which is
-// instant for a local Tauri window and guarantees every literal — module-level
-// or render-level — re-evaluates under the new language.
+// 语言通过外部 store 通知 React 原地更新；模块级标签使用 getter，保留页面和草稿。
 
-import { EN_BACKEND, EN_BACKEND_PATTERNS, EN_PLAIN, EN_TEMPLATE } from "@/i18n-en";
+import type * as EnglishPack from "./i18n-en";
 
 export type Language = "zh" | "en";
 
@@ -27,9 +22,21 @@ function resolveInitialLanguage(): Language {
   }
 }
 
-// Resolved once per webview load. Do not mutate at runtime — use setLanguage,
-// which persists and reloads so module-level literals pick up the change.
-const LANG: Language = resolveInitialLanguage();
+let LANG: Language = resolveInitialLanguage();
+const listeners = new Set<() => void>();
+// 英文词典只在用英文时才加载（几百 KB 的源码）：中文用户、托盘面板不再解析它。
+// 启动时 main.tsx 先等它加载完再渲染；运行中切到英文时 setLanguage 先加载再通知界面。
+let EN: typeof EnglishPack | null = null;
+
+/** 加载某个语言要用的词典（只有英文需要）；已加载时立即完成。 */
+export async function loadLanguagePack(language: Language = LANG): Promise<void> {
+  if (language === "en" && !EN) EN = await import("./i18n-en");
+}
+
+export function subscribeLanguage(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
 
 export function getLanguage(): Language {
   return LANG;
@@ -37,10 +44,19 @@ export function getLanguage(): Language {
 
 /** Translate a plain Chinese literal. Falls back to the source text. */
 export function t(zh: string): string {
-  if (LANG !== "en") return zh;
-  const plain = EN_PLAIN[zh] ?? EN_BACKEND[zh];
+  if (LANG !== "en" || !EN) return zh;
+  return translatePlain(EN, zh);
+}
+
+/** 按英文词典翻一句（纯函数，测试直接传词典）。 */
+export function translatePlain(pack: Pick<typeof EnglishPack, "EN_PLAIN" | "EN_BACKEND" | "EN_BACKEND_PATTERNS" | "EN_APPENDED">, zh: string): string {
+  const plain = pack.EN_PLAIN[zh] ?? pack.EN_BACKEND[zh] ?? pack.EN_APPENDED[zh];
   if (plain) return plain;
-  for (const [re, replacement] of EN_BACKEND_PATTERNS) {
+  // 后端接在消息后面的提示：前半句照常翻，后半句单独翻，中间补空格。
+  for (const [suffix, english] of Object.entries(pack.EN_APPENDED)) {
+    if (zh.endsWith(suffix)) return `${translatePlain(pack, zh.slice(0, -suffix.length))} ${english}`;
+  }
+  for (const [re, replacement] of pack.EN_BACKEND_PATTERNS) {
     if (re.test(zh)) return zh.replace(re, replacement);
   }
   return zh;
@@ -53,24 +69,28 @@ export function t(zh: string): string {
  * looked-up template (also falling back to the key).
  */
 export function tf(key: string, args: Array<string | number>): string {
-  const template = LANG === "en" ? EN_TEMPLATE[key] ?? key : key;
+  const template = LANG === "en" && EN ? EN.EN_TEMPLATE[key] ?? key : key;
   return template.replace(/\{(\d+)\}/g, (match, index) => {
     const value = args[Number(index)];
     return value === undefined || value === null ? match : String(value);
   });
 }
 
-/** Persist a new language and reload so every literal re-evaluates under it. */
-export function setLanguage(language: Language): void {
+/** 原地切换（先加载词典再通知界面），绝不把包含凭据的表单草稿写入浏览器存储。 */
+export async function setLanguage(language: Language): Promise<void> {
+  if (LANG === language) return;
+  await loadLanguagePack(language);
+  if (LANG === language) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, language);
   } catch {
-    // Ignore storage failures; the reload below simply keeps the old value.
+    // 存储不可用时仍允许本窗口切换语言。
   }
-  window.location.reload();
+  LANG = language;
+  for (const listener of listeners) listener();
 }
 
 /** Flip between Chinese and English. */
-export function toggleLanguage(): void {
-  setLanguage(LANG === "en" ? "zh" : "en");
+export function toggleLanguage(): Promise<void> {
+  return setLanguage(LANG === "en" ? "zh" : "en");
 }

@@ -1,446 +1,264 @@
-import {
-  closestCenter,
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { emit, listen } from "@tauri-apps/api/event";
 import { open, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Bell,
-  CheckCircle2,
-  ChevronDown,
-  Camera,
-  CircleArrowUp,
-  Copy,
-  Download,
-  Edit3,
-  Eye,
-  GripVertical,
-  Info,
-  ImagePlus,
-  Github,
-  ExternalLink,
-  Hammer,
-  KeyRound,
-  Languages,
-  LayoutGrid,
-  LayoutDashboard,
-  List,
-  Palette,
-  Play,
-  MessageCircle,
-  MoreHorizontal,
-  PackageOpen,
-  FileCode2,
-  Moon,
-  Network,
-  Power,
-  PowerOff,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Rocket,
-  ScanLine,
-  Save,
-  Search,
-  Settings,
-  ShieldCheck,
-  ShieldAlert,
-  Star,
-  Store,
-  Stethoscope,
-  Sun,
-  TestTube,
-  Trash2,
-  Wrench,
-  type LucideIcon,
-} from "lucide-react";
-import { ProviderPresetSelector } from "@/components/ProviderPresetSelector";
-import type { PresetPatch } from "@/components/ProviderPresetSelector";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-
+import { Languages, Moon, Rocket, Sun, AppWindow } from "lucide-react";
+import { keepUserScriptRuntime, managerExtensionPages, managerPageOverrideConflicts, managerPageOverrides, type ManagerExtensionPage } from "./extension-manager-pages";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
 import { Badge as UiBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { codexGoalsFeatureState, setCodexGoalsFeatureInConfig } from "./goals-config";
-import { isGitHubRepositoryHomepage } from "./github-repository";
-import { DEFAULT_AUTO_COMPACT_PERCENT, normalizeAutoCompactEditing, normalizeAutoCompactPercent } from "./auto-compact";
+import { mergeRotatedAuthContents, rebaseSettingsEdits } from "./settings-rebase";
+import { contextEntriesByKind, dedupeContextEntryList, type CodexContextEntries, type CodexContextEntry, type ContextKind } from "./context-config-text";
+import { MAIN_WINDOW_READY_EVENT, parseTrayRequest, TRAY_REQUEST_EVENT, TRAY_RESULT_EVENT, type TrayRequest, type TrayResult } from "./tray-panel-model";
+import { AppDialogHost, appConfirm } from "./app-dialog";
+import type { Prepared as PreparedCommunityExtension } from "./CommunityExtensionsPanel";
+import { GatewayNavContext, getGatewayState, publishGatewayPayload, subscribeGatewayState } from "./gateway-store";
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
+import { SessionsView, sessionDeleteSucceeded } from "./AgentSessions";
+import { draftFromBinding, bindingFromDraft, maskAccountName, validateDraft, type GatewayPayload, type GatewayResult } from "./gateway-model";
+import type { NativeAuthResult } from "./native-auth-model";
+import { ChatGptHistory } from "./ChatGptHistory";
+import { SessionAgentTabs, type SessionTab } from "./SessionAgentTabs";
+import { UsageTabs, onOpenRequestLog, type RequestLogFocus } from "./UsageTabs";
+import { LocalServiceTabs } from "./LocalServiceTabs";
+import { agentTabGroups, pageVisibleForTool } from "./page-groups";
+import { keepIfSame, usePolling } from "./use-polling";
+import { isWindowVisible, subscribeWindowVisibility } from "./window-visibility";
+import { useStableCallbacks } from "./use-stable-callbacks";
+import { isRouteAlias, resolveRouteAlias } from "./route-aliases";
+import { CodexLaunchButton, type CodexLaunchState } from "./CodexLaunchButton";
+import { OnboardingSetup } from "./OnboardingSetup";
+import { hasCodexEnhancements } from "./onboarding-setup-model";
+import { markSetupSeen, resolveSetupAutoOpen, saveSetupState, setupAutoOpenPossible, setupCardNeeded } from "./onboarding-setup-store";
+import { AgentConfigDialog, OpenAgentConfig, type ConfigTarget } from "./AgentConfigEditor";
+import { AgentDisconnectDialog } from "./AgentDisconnectDialog";
+import { TOUR_STORAGE_KEY, TOUR_VERSION } from "./onboarding-model";
+import "./ToolPages.css";
+import { BACKEND_SETTINGS_CHANGED_EVENT } from "./settings-events";
+import type { ExtensionHost } from "./extension-host-model";
+import { UPDATE_CHECK_INTERVAL_MS, UpdateNotifications, updatePreferencesFrom } from "./update-notification";
+import { McpPage } from "./ManagementPages";
+import { ProjectSessionPage } from "./ProjectSessionPage";
+import { sameLocalSessionFilter, type ListSourceGroupSessionsRequest, type LocalSessionFilter, type SessionSourceRule } from "./management-model";
+import { managerNavigationDestination, type ManagerNavigationIntent } from "./enhancement-navigation";
+import { shouldBackfillRelayProfileBeforeSwitch } from "./relay-live-files";
 import {
-  clearModelMetadataForSlug,
-  parseModelMetadataDocument,
-  parseModelMetadataMap,
-  remapModelMetadataSlugs,
-  replaceModelMetadataForSlug,
-  retainModelMetadataForSlugs,
-  serializeModelMetadataDocument,
-  synchronizeModelMetadataDocumentLimitsPreview,
-  type ImportedModelMetadata,
-} from "./model-metadata";
+  providerSyncStreamPercent,
+  resolveProviderSyncCompletion,
+  type ProviderSyncStreamProgress,
+} from "./provider-sync-flow";
+import { preferredProviderSyncTarget } from "./provider-sync-target";
+import { resolveLaunchStatus, launchCompletionNotice } from "./launch-status";
+import type { DreamSkinCommunityResult, DreamSkinRuntimeResult } from "./dream-skin";
+import { subscribeLanguage, getLanguage, t, tf, toggleLanguage } from "@/i18n";
+import { relayProfileSwitchValidation, isAggregateRelayProfile, activeRelayProfile, configureRelayProfileEditing, createRelayProfile, syncLegacyRelayFields } from "./relay-profile-editing";
+import { webSearchSettingsIssue } from "./web-search-settings";
 import {
-  findRelayModelRouteIssue,
-  modelRouteSaveRequiresRestart,
-  normalizeRelayModelRoutes,
-  PROTOCOL_PROXY_BASE_URL,
-  type RelayModelRoute,
-} from "./model-routes";
+  applyResolvedTheme,
+  loadThemePreference,
+  resolveTheme,
+  storeThemePreference,
+  systemPrefersDark,
+  toggledThemePreference,
+  watchSystemTheme,
+  type ThemePreference,
+} from "./theme-mode";
 import {
-  mergeModelWindowRows,
-  modelWindowRowsFromProfile,
-  modelWindowRowsValidationError,
-  serializeModelWindowRows,
-  type ImageHandling,
-  type ModelWindowRowsValidationIssue,
-  type ModelWindowRow,
-} from "./model-windows";
-import { clampAggregateRoutePriority, normalizeAggregateRoutes, validateAggregateRoutes } from "./aggregate-routes";
-import { relayAuthForLiveDraft, shouldBackfillRelayProfileBeforeSwitch } from "./relay-live-files";
-import { resolveProviderSyncCompletion } from "./provider-sync-flow";
-import { isProviderSyncTargetSelectable, preferredProviderSyncTarget } from "./provider-sync-target";
-import { resolveLaunchStatus } from "./launch-status";
+  multiLaunchInstanceFailure,
+  multiLaunchInstanceIsMain,
+  multiLaunchInstanceLabel as formatMultiLaunchInstanceLabel,
+  multiLaunchInstanceRunning,
+  multiLaunchInstanceVisible,
+  type MultiLaunchInstance,
+} from "./multi-launch-model";
+import type {
+  Actions,
+  AutoSaveOutcome,
+  AutoTakeoverResult,
+  BackendSettings,
+  CcsProvidersResult,
+  ClaudeLocalStatus,
+  CommandResult,
+  DiagnosticsResult,
+  EnvConflict,
+  EnvConflictsResult,
+  ExtractRelayCommonConfigResult,
+  LiveConflictResolution,
+  LiveContextEntriesResult,
+  LocalSession,
+  LocalSessionsResult,
+  LogsResult,
+  McpImportPreviewResult,
+  MultiLaunchInstancesResult,
+  NoticeAction,
+  NoticeState,
+  OverviewResult,
+  ProviderDoctorResult,
+  ProviderImportRequest,
+  ProviderSyncPayload,
+  ProviderSyncProgress,
+  ProviderSyncTargetsResult,
+  RelayEnvironmentResult,
+  RelayFilesResult,
+  RelayProfile,
+  ScriptMarketResult,
+  SessionIndexCleanupCandidate,
+  SessionIndexRepairReport,
+  SettingsPayload,
+  SettingsResult,
+  SaveSessionSourceRulesResult,
+  SaveSessionRetentionPolicyResult,
+  SessionRetentionPolicyInput,
+  Status,
+  TaskProgress,
+  Theme,
+  ToolEntry,
+  UpdateDownloadState,
+  UpdateResult,
+  UserScriptInventory,
+  WatcherResult,
+  WeixinConnectStatusResult,
+  WeixinQrResult,
+} from "./app-types";
 import {
-  defaultDreamSkinTheme,
-  defaultDreamSkinColors,
-  isDreamSkinDraftDirty,
-  normalizeDreamSkinTheme,
-  type DreamSkinCheck,
-  type DreamSkinColors,
-  type DreamSkinCommunityResult,
-  type DreamSkinCommunityTheme,
-  type DreamSkinImageResult,
-  type DreamSkinMarketResult,
-  type DreamSkinMarketTheme,
-  type DreamSkinRuntimeResult,
-  type DreamSkinThemeActivationResult,
-  type DreamSkinThemeConfig,
-  type DreamSkinThemeDraft,
-  type DreamSkinThemeDraftResult,
-  type DreamSkinThemeLibrary,
-  type DreamSkinThemeLibraryResult,
-  type DreamSkinThemeSummary,
-  type DreamSkinVerificationResult,
-} from "./dream-skin";
-import { getLanguage, t, tf, toggleLanguage } from "@/i18n";
-import { vlmTestTranslation } from "./vlm-test-translation";
+  CODEX_GATEWAY_RELAY_ID,
+  claudeLocalizationMemo,
+  claudeLocalMemo,
+  contextEntriesFromSettings,
+  contextSelectionForAllEntries,
+  defaultSettings,
+  enhancementPlatform,
+  isSuccessStatus,
+  normalizeSettings,
+  SettingsAutoSave,
+  statusClass,
+  statusLabel,
+  stringifyError,
+  webSearchSettingsValidationMessage,
+} from "./app-shared";
+import {
+  agentEntryRoute,
+  agentHomeRoute,
+  agentRoutes,
+  customizeRoutes,
+  expandSidebarTools,
+  gatewayNavigationRoutes,
+  gatewayRouteByTab,
+  gatewayTabByRoute,
+  globalNavigationRoutes,
+  hiddenSidebarTools,
+  isKnownRoute,
+  lastAgentRoute,
+  managementNavigationRoutes,
+  navAliasRoute,
+  navigationSections,
+  type Route,
+  routes,
+  routeSubtitle,
+  type RouteTarget,
+  routeTitle,
+  routeTool,
+  safeReturnRoute,
+  settingsModeRoutes,
+  isLocalServiceRoute,
+  type ToolId,
+  visibleActiveTool,
+} from "./routes";
+import { filterVisibleSessionAgents, filterVisibleSidebarTools, normalizeHiddenSidebarAgents, resolveVisibleSessionTab } from "./sidebar-agents";
+import { HomeScreen } from "./HomeScreen";
+import {
+  ResourceImportDialog,
+  type PendingResourceImportPayload,
+  type ResourceImportConfirmOptions,
+} from "./ResourceImportDialog";
+import {
+  DreamSkinCommunityLinkDialog,
+  LiveConflictDialog,
+  NoticeDialog,
+  PendingProviderImportDialog,
+  SessionIndexCleanupDialog,
+  UpdateDialog,
+} from "./AppDialogs";
+import { LegacyRelayGatewayHint, ProxySettingsScreen, RelayScreen } from "./RelayScreen";
+import { activeSettingsEntry, AppSidebar, CustomizeTabs, settingsNavEntries } from "./AppSidebar";
+import { lazyNamed, PageFallback, preloadLazyPages } from "./lazy-page";
+import { PageErrorBoundary } from "./page-error-boundary";
 
-const isWindowsPlatform = /\bWindows\b/i.test(navigator.userAgent);
-const dreamSkinWindowsPreviewUrl = new URL("../../../assets/inject/upstream/dream-skin/windows/dream-reference.jpg", import.meta.url).href;
-const dreamSkinMacPreviewUrl = new URL("../../../assets/inject/upstream/dream-skin/macos/portal-hero.png", import.meta.url).href;
-const dreamSkinCompanionDataUrlLimit = 240_000;
-const dreamSkinCompanionMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+// 不常用的页面按需加载（首页、侧栏、Codex 连接 / 多开 / 会话 / MCP 等常用页仍随主界面一起加载）。
+const GatewayPage = lazyNamed(() => import("./GatewayPage"), "GatewayPage");
+const ClaudeProviders = lazyNamed(() => import("./ClaudeProviders"), "ClaudeProviders");
+const HubOverview = lazyNamed(() => import("./HubOverview"), "HubOverview");
+const SkillsPage = lazyNamed(() => import("./SkillsPage"), "SkillsPage");
+const PromptsPage = lazyNamed(() => import("./PromptsPage"), "PromptsPage");
+const ComputerUsePage = lazyNamed(() => import("./ComputerUsePage"), "ComputerUsePage");
+const AgentCollaborationPage = lazyNamed(() => import("./AgentCollaborationPage"), "AgentCollaborationPage");
+const PluginMarketScreen = lazyNamed(() => import("./PluginMarketScreen"), "PluginMarketScreen");
+const RemoteControlPage = lazyNamed(() => import("./RemoteControlPage"), "RemoteControlPage");
+const ClaudeLocalizationScreen = lazyNamed(() => import("./ClaudeDesktopPage"), "ClaudeLocalizationScreen");
+const WeixinConnectScreen = lazyNamed(() => import("./WeixinPage"), "WeixinConnectScreen");
+const UserScriptsScreen = lazyNamed(() => import("./ExtensionsPage"), "UserScriptsScreen");
+const ExtensionPublishDialog = lazyNamed(() => import("./ExtensionPublishDialog"), "ExtensionPublishDialog");
+const EnhanceScreen = lazyNamed(() => import("./ExtensionsPage"), "EnhanceScreen");
+const ExtensionManagerPanel = lazyNamed(() => import("./ExtensionManagerPanel"), "ExtensionManagerPanel");
+const GlobalSettingsScreen = lazyNamed(() => import("./SettingsScreens"), "GlobalSettingsScreen");
+const AboutScreen = lazyNamed(() => import("./SettingsScreens"), "AboutScreen");
+const AppSettingsFocus = lazyNamed(() => import("./SettingsScreens"), "AppSettingsFocus");
+const MaintenanceScreen = lazyNamed(() => import("./SettingsScreens"), "MaintenanceScreen");
+const AgentSettingsScreen = lazyNamed(() => import("./SettingsScreens"), "AgentSettingsScreen");
+const SharedServiceSettings = lazyNamed(() => import("./SettingsScreens"), "SharedServiceSettings");
+const WebSearchSettingsPanel = lazyNamed(() => import("./SettingsScreens"), "WebSearchSettingsPanel");
+const RequestRetrySettings = lazyNamed(() => import("./SettingsScreens"), "RequestRetrySettings");
+const AgentCachePanel = lazyNamed(() => import("./agent-cache"), "AgentCachePanel");
+const OnboardingTour = lazyNamed(() => import("./OnboardingTour"), "OnboardingTour");
+const RequestLogScreen = lazyNamed(() => import("./RequestLogScreen"), "RequestLogScreen");
+const CodexMultiLaunchScreen = lazyNamed(() => import("./MultiLaunchScreen"), "CodexMultiLaunchScreen");
+const RelayCommonConfigScreen = lazyNamed(() => import("./RelayEditor"), "RelayCommonConfigScreen");
+const SessionRepairPanel = lazyNamed(() => import("./SessionRepairPanel"), "SessionRepairPanel");
+const CommunityInstallDialog = lazyNamed(() => import("./CommunityExtensionsPanel"), "InstallDialog");
 
-type Status = "ok" | "failed" | "not_implemented" | "not_checked" | string;
-
-function modelWindowRowsValidationMessage(issue: ModelWindowRowsValidationIssue | null): string | null {
-  if (!issue) return null;
-  if (issue.code === "duplicateModel") return tf("模型名称重复：{0}", [issue.model]);
-  if (issue.code === "invalidWindow") {
-    return tf("模型 {0} 的上下文窗口无效；请输入正整数，或使用 K/M 整数后缀。", [issue.model]);
-  }
-  return tf("模型 {0} 的自动压缩百分比无效；请输入 0 到 100 之间、最多 6 位小数的十进制数。", [issue.model]);
+async function extensionCommunityRequest<T = Record<string, unknown>>(action: string, params?: Record<string, unknown>): Promise<T> {
+  const mod = await import("./CommunityExtensionsPanel");
+  return mod.request<T>(action, params);
 }
 
-type CommandResult<T> = T & {
-  status: Status;
-  message: string;
-};
+/// 多开启动后轮询「就绪/失败」结论的节奏：worker 最长等 90 秒就绪，这里给到 2 分钟。
+const MULTI_LAUNCH_POLL_INTERVAL_MS = 3000;
+const MULTI_LAUNCH_POLL_TIMEOUT_MS = 120_000;
 
 type PendingDreamSkinCommunityResult = CommandResult<{ versionId: string }>;
 
-type PendingDreamSkinRestart = {
-  currentThemeKey: string | null;
-  currentThemeName: string;
-  pendingThemeKey: string;
-  pendingThemeName: string;
-};
-
-type PathState = {
-  status: string;
-  path: string | null;
-};
-
-type LaunchStatus = {
-  status: string;
-  message: string;
-  started_at_ms: number;
-  debug_port: number | null;
-  helper_port: number | null;
-  codex_app: string | null;
-};
-
-type OverviewResult = CommandResult<{
-  codex_app: PathState;
-  codex_version: string | null;
-  silent_shortcut: PathState;
-  management_shortcut: PathState;
-  latest_launch: LaunchStatus | null;
-  current_version: string;
-  update_status: string;
-  settings_path: string;
-  logs_path: string;
-}>;
+/// activate_installed_dream_skin_theme（dream_skin_bridge.rs）的结果：需要重启 Codex 才完整切换时 savedForNextLaunch 为 true。
+type DreamSkinInstalledThemeActivationResult = CommandResult<{ savedForNextLaunch?: boolean }>;
 
 type LaunchCommandResult = CommandResult<{
   launchStartedAtMs?: number;
+  nativeBrowserRestoreFailed?: boolean;
 }>;
 
-type PluginMarketplaceRepairResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  initialized: boolean;
-  configured: boolean;
-  needsRepair: boolean;
+type MultiLaunchResult = CommandResult<{
+  /** 实例已在运行、本次没有重新写入供应商配置（需要「重启」才生效）。 */
+  alreadyRunning?: boolean;
+  instanceId?: string;
+  profileId?: string;
+  pid?: number;
+  debugPort?: number;
+  helperPort?: number;
+  codexHome?: string;
+  sqliteHome?: string;
+  userDataDir?: string;
+  appPath?: string;
 }>;
 
-type PluginMarketplaceStatusResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  configRegistered: boolean;
-  needsRepair: boolean;
-}>;
-
-type RemotePluginMarketplaceResult = CommandResult<{
-  codexHome: string;
-  marketplaceRoot?: string | null;
-  configRegistered: boolean;
-  needsRepair: boolean;
-  pluginCount: number;
-  skillCount: number;
-}>;
-
-type BackendSettings = {
-  codexAppPath: string;
-  codexExtraArgs: string[];
-  providerSyncEnabled: boolean;
-  providerSyncSavedProviders: string[];
-  providerSyncManualProviders: string[];
-  providerSyncLastSelectedProvider: string;
-  relayProfilesEnabled: boolean;
-  enhancementsEnabled: boolean;
-  codexAppPluginMarketplaceUnlock: boolean;
-  codexAppModelWhitelistUnlock: boolean;
-  codexAppSessionDelete: boolean;
-  codexAppMarkdownExport: boolean;
-  codexAppPasteFix: boolean;
-  codexAppForceChineseLocale: boolean;
-  codexAppFastStartup: boolean;
-  codexAppThreadIdBadge: boolean;
-  codexAppConversationView: boolean;
-  codexAppThreadScrollRestore: boolean;
-  codexAppZedRemoteOpen: boolean;
-  zedRemoteOpenStrategy: ZedOpenStrategy;
-  zedRemoteProjectRegistryEnabled: boolean;
-  zedRemoteSyncToZedSettings: boolean;
-  codexAppUpstreamWorktreeCreate: boolean;
-  codexAppNativeMenuPlacement: boolean;
-  codexAppNativeMenuLocalization: boolean;
-  codexAppServiceTierControls: boolean;
-  codexAppPetRealMouseLook: boolean;
-  codexAppStepwiseEnabled: boolean;
-  codexAppAnswerOutlineEnabled: boolean;
-  codexAppStepwiseDirectSend: boolean;
-  codexAppStepwiseProtocol: StepwiseProtocol;
-  codexAppStepwiseGenerationMode: StepwiseGenerationMode;
-  codexAppStepwiseBaseUrl: string;
-  codexAppStepwiseApiKey: string;
-  codexAppStepwiseApiKeyEnv: string;
-  codexAppStepwiseModel: string;
-  codexAppStepwiseMaxItems: number;
-  codexAppStepwiseMaxInputChars: number;
-  codexAppStepwiseMaxOutputTokens: number;
-  codexAppStepwiseTimeoutMs: number;
-  codexAppImageOverlayEnabled: boolean;
-  codexAppImageOverlayPath: string;
-  codexAppImageOverlayOpacity: number;
-  codexAppImageOverlayFitMode: ImageOverlayFitMode;
-  codexAppDreamSkinEnabled: boolean;
-  codexAppDreamSkinPaused: boolean;
-  codexAppDreamSkinTheme: string;
-  codexAppDreamSkinThemeConfig: DreamSkinThemeConfig;
-  codexAppDreamSkinImagePath: string;
-  codexGoalsEnabled: boolean;
-  weixinConnectEnabled: boolean;
-  weixinConnectBaseUrl: string;
-  weixinConnectToken: string;
-  weixinConnectAccountId: string;
-  weixinConnectAllowFrom: string;
-  weixinConnectRouteTag: string;
-  weixinConnectWorkDir: string;
-  weixinConnectModel: string;
-  weixinConnectSandbox: "read-only" | "workspace-write" | "danger-full-access";
-  weixinConnectCodexPath: string;
-  launchMode: LaunchMode;
-  relayBaseUrl: string;
-  relayApiKey: string;
-  relayProfiles: RelayProfile[];
-  aggregateRelayProfiles: AggregateRelayProfile[];
-  activeAggregateRelayId: string;
-  relayCommonConfigContents: string;
-  relayContextConfigContents: string;
-  activeRelayId: string;
-  relayTestModel: string;
-};
-
-type ZedOpenStrategy = "addToFocusedWorkspace" | "reuseWindow" | "newWindow" | "default";
-type LaunchMode = "patch" | "relay";
-type ImageOverlayFitMode = "fill" | "fit" | "stretch" | "tile" | "center";
-
-export type RelayProfile = {
-  id: string;
-  name: string;
-  model: string;
-  baseUrl: string;
-  upstreamBaseUrl: string;
-  apiKey: string;
-  protocol: RelayProtocol;
-  relayMode: RelayMode;
-  sessionProvider?: RelaySessionProvider;
-  officialMixApiKey: boolean;
-  hideOfficialUsageAlert: boolean;
-  testModel: string;
-  configContents: string;
-  authContents: string;
-  useCommonConfig: boolean;
-  contextSelection: RelayContextSelection;
-  contextSelectionInitialized: boolean;
-  contextWindow: string;
-  autoCompactLimit: string;
-  modelList: string;
-  modelWindows: string;
-  modelAutoCompact: string;
-  modelMetadata: string;
-  modelVlm: string;
-  vlmApiKey: string;
-  vlmModel: string;
-  vlmBaseUrl: string;
-  userAgent: string;
-  sub2apiEnabled: boolean;
-  sub2apiMultiplier: string;
-  modelRoutes?: RelayModelRoute[];
-  aggregate?: RelayAggregateConfig | null;
-};
-
-type RelayAggregateStrategy = "failover" | "conversationRoundRobin" | "requestRoundRobin" | "weightedRoundRobin";
-type RelayAggregateMember = {
-  profileId: string;
-  weight: number;
-};
-type RelayAggregateRoute = {
-  pattern: string;
-  profileId: string;
-  priority: number;
-};
-type RelayAggregateConfig = {
-  strategy: RelayAggregateStrategy;
-  members: RelayAggregateMember[];
-  routes?: RelayAggregateRoute[];
-};
-type AggregateRelayMember = {
-  relayId: string;
-  weight: number;
-};
-type AggregateRelayProfile = {
-  id: string;
-  name: string;
-  sessionProvider?: RelaySessionProvider;
-  strategy: RelayAggregateStrategy;
-  members: AggregateRelayMember[];
-  routes?: { pattern: string; relayId: string; priority: number }[];
-};
-
-type RelayContextSelection = {
-  mcpServers: string[];
-  skills: string[];
-  plugins: string[];
-};
-
-type ContextKind = "mcp" | "skill" | "plugin";
-
-type CodexContextEntry = {
-  id: string;
-  kind: ContextKind;
-  title: string;
-  summary: string;
-  tomlBody: string;
-  enabled: boolean;
-};
-
-type CodexContextEntries = {
-  mcpServers: CodexContextEntry[];
-  skills: CodexContextEntry[];
-  plugins: CodexContextEntry[];
-};
-
-type RelayProtocol = "responses" | "chatCompletions";
-type StepwiseProtocol = "auto" | "chat_completions" | "responses" | "anthropic_messages";
-type StepwiseGenerationMode = "auto" | "manual";
-type RelayMode = "official" | "mixedApi" | "pureApi" | "aggregate";
-type RelaySessionProvider = "custom" | "openai";
-const CHAT_UPSTREAM_BASE_URL_KEY = "codex_plus_chat_base_url";
-const SCRIPT_MARKET_REPOSITORY_URL = "https://github.com/BigPizzaV3/CodexPlusPlusScriptMarket";
-
-const emptyContextSelection = (): RelayContextSelection => ({
-  mcpServers: [],
-  skills: [],
-  plugins: [],
-});
-
-type UserScriptInventory = {
-  enabled?: boolean;
-  scripts?: Array<{
-    key: string;
-    name: string;
-    source: string;
-    enabled: boolean;
-    status: string;
-    error: string;
-    market_id?: string;
-    version?: string;
-    installed?: boolean;
-    source_url?: string;
-    homepage?: string;
-  }>;
-};
-
-type SettingsResult = CommandResult<{
-  settings: BackendSettings;
-  settings_path: string;
-  user_scripts: UserScriptInventory;
-}>;
-
-type WeixinConnectStatusResult = CommandResult<{
-  state: string;
+type ToolsResult = {
+  status: string;
   message: string;
-  accountId: string;
-  hasToken: boolean;
-  lastPeerId: string;
-  lastMessageAtMs: number;
-  processedMessages: number;
-}>;
+  tools: ToolEntry[];
+  activeTool: string;
+};
 
-type WeixinQrResult = CommandResult<{
-  qrStatus: string;
-  qrContent: string;
-  qrSvg: string;
-  accountId: string;
-  linkedUserId: string;
-  hasToken: boolean;
+/** apply_context_entry：saved 是保存后的设置，liveEntries 是同步后 live config.toml 里的条目（失败的那一步之后为 null）。 */
+type AppliedContextEntryResult = CommandResult<{
+  saved: SettingsPayload | null;
+  liveEntries: CodexContextEntries | null;
 }>;
 
 type DesktopCodexCliResult = CommandResult<{
@@ -460,66 +278,11 @@ type RelayResult = CommandResult<{
 
 type RelayPayload = Omit<RelayResult, "status" | "message">;
 
-type RelayFilesResult = CommandResult<{
-  configPath: string;
-  authPath: string;
-  configContents: string;
-  authContents: string;
-}>;
-
-type LocalSession = {
-  id: string;
-  title: string;
-  cwd: string;
-  modelProvider: string;
-  archived: boolean;
-  updatedAtMs: number | null;
-  rolloutPath: string;
-  dbPath: string;
-};
-
-type LocalSessionsResult = CommandResult<{
-  dbPath: string;
-  dbPaths: string[];
-  sessions: LocalSession[];
-  offset: number;
-  limit: number;
-  hasMore: boolean;
-  totalCount: number;
-}>;
-
-type SessionImportResult = CommandResult<{
-  sessionId: string;
-  title: string;
-}>;
-
-type PendingSessionShareResult = CommandResult<{
-  url: string | null;
-}>;
-
-type ZedRemoteProject = {
-  id: string;
-  label: string;
-  hostId: string;
-  ssh: {
-    user: string;
-    host: string;
-    port: number | null;
-  };
-  path: string;
-  url: string;
-  source: "currentThread" | "codexRemoteProject" | "threadWorkspaceHint" | "sqliteThreadCwd" | "recent" | string;
-  lastOpenedAtMs: number | null;
-  isCurrent: boolean;
-};
-
-type ZedRemoteProjectsResult = CommandResult<{
-  projects: ZedRemoteProject[];
-}>;
-
-type ZedRemoteOpenResult = CommandResult<{
-  url: string;
-  strategy: ZedOpenStrategy;
+type DeleteLocalSessionsResult = CommandResult<{
+  results: Array<{ sessionId: string; title: string; deleted: boolean; message: string }>;
+  succeeded: number;
+  failed: number;
+  undoToken: string | null;
 }>;
 
 type DeleteLocalSessionResult = CommandResult<{
@@ -535,40 +298,26 @@ type ContextEntriesResult = CommandResult<{
   entries: CodexContextEntries;
 }>;
 
-type McpImportPreviewResult = CommandResult<{
-  entries: Array<{ id: string; tomlBody: string }>;
-  warnings: string[];
-}>;
-
-type LiveContextEntriesResult = CommandResult<{
-  entries: CodexContextEntries;
-}>;
-
-type ExtractRelayCommonConfigResult = CommandResult<{
-  commonConfigContents: string;
-  profileConfigContents: string;
-}>;
-
 type RelaySwitchResult = CommandResult<{
   settings: BackendSettings;
   settingsPath: string;
   user_scripts: unknown;
   relay: RelayPayload;
+  /** 实时配置 endpoint 被外部改过而停下时才有（#2666）。 */
+  liveConflict?: { profileId: string; profileName: string };
 }>;
 
 type SettingsBackfillResult = CommandResult<{
   settings: BackendSettings;
+  liveConflict?: boolean;
 }>;
 
 type RelayProfileTestResult = CommandResult<{
   httpStatus: number;
   endpoint: string;
   responsePreview: string;
-}>;
-
-type StepwiseTestResult = CommandResult<{
-  itemCount: number;
-  error: string;
+  protocolValid: boolean;
+  completionStatus: "completed" | "incomplete" | "failed";
 }>;
 
 type RelayProfileModelsResult = CommandResult<{
@@ -576,88 +325,17 @@ type RelayProfileModelsResult = CommandResult<{
   endpoint: string;
 }>;
 
-type Sub2ApiBillingResult = CommandResult<{
-  endpoint: string;
-  groupRateMultiplier: number;
-  userRateMultiplier?: number | null;
-  resolvedRateMultiplier: number;
-  peakRateEnabled: boolean;
-  peakRateMultiplier?: number | null;
-  appliedPeakMultiplier?: number | null;
-  effectiveRateMultiplier: number;
-  observedAt: string;
-}>;
-
-type ProviderDoctorCheck = {
-  id: string;
-  title: string;
-  status: Status;
-  detail: string;
-};
-
-type ProviderDoctorResult = CommandResult<{
-  profileName: string;
-  model: string;
-  summary: string;
-  recommendation: string;
-  checks: ProviderDoctorCheck[];
-}>;
-
-type CcsProviderImport = {
-  sourceId: string;
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  protocol: RelayProtocol;
-  configContents: string;
-  authContents: string;
-};
-
-type CcsProvidersResult = CommandResult<{
-  dbPath: string;
-  providers: CcsProviderImport[];
-}>;
-
-type ProviderImportRequest = {
-  name: string;
-  baseUrl: string;
-  apiKey: string;
-  wireApi: string;
-  relayMode: string;
-  configContents: string;
-  authContents: string;
-};
-
 type PendingProviderImportResult = CommandResult<{
   pending: ProviderImportRequest | null;
+  /** pending 文件内容的指纹，确认 / 取消时带回。 */
+  fingerprint?: string | null;
 }>;
 
-type EnvConflict = {
-  name: string;
-  source: "process" | "user" | string;
-  valuePresent: boolean;
-};
+type PendingProviderImport = { request: ProviderImportRequest; fingerprint: string };
 
-type EnvConflictsResult = CommandResult<{
-  conflicts: EnvConflict[];
-}>;
-
-type RelayEnvironmentResult = CommandResult<{
-  clashVergeTun: {
-    enabled: boolean;
-    configPath: string | null;
-  };
-  proxyEnvironment: {
-    variables: Array<{
-      name: string;
-      source: "process" | "user" | "system" | string;
-    }>;
-  };
-  codexEnvFile: {
-    exists: boolean;
-    path: string;
-  };
-}>;
+function pendingProviderImportFromResult(result: { pending: ProviderImportRequest | null; fingerprint?: string | null }): PendingProviderImport | null {
+  return result.pending ? { request: result.pending, fingerprint: result.fingerprint ?? "" } : null;
+}
 
 type RemoveEnvConflictsResult = CommandResult<{
   removed: Array<{
@@ -669,36 +347,6 @@ type RemoveEnvConflictsResult = CommandResult<{
   remaining: EnvConflict[];
 }>;
 
-type ProviderSyncPayload = {
-  syncStatus?: string;
-  syncMessage?: string;
-  targetProvider?: string;
-  changedSessionFiles?: number;
-  skippedLockedRolloutFiles?: string[];
-  sqliteRowsUpdated?: number;
-  sqliteProviderRowsUpdated?: number;
-  sqliteUserEventRowsUpdated?: number;
-  sqliteCwdRowsUpdated?: number;
-  sqliteCatalogRowsInserted?: number;
-  sqliteCatalogRowsRemoved?: number;
-  updatedWorkspaceRoots?: number;
-  prunedSessionIndexEntries?: number;
-  encryptedContentWarning?: string | null;
-  repairAudit?: {
-    catalogOnlySessions: number;
-    catalogOnlyWithCurrentRollout: number;
-    catalogOnlyWithBackupDatabase: number;
-    catalogOnlyWithoutRecoverySource: number;
-  };
-  backupDir?: string | null;
-};
-
-type SessionIndexCleanupCandidate = {
-  id: string;
-  threadName: string;
-  updatedAt: string;
-};
-
 type SessionIndexCleanupPreviewPayload = {
   snapshotSha256: string;
   candidates: SessionIndexCleanupCandidate[];
@@ -709,95 +357,19 @@ type SessionIndexCleanupApplyPayload = {
   backupDir?: string | null;
 };
 
-type ProviderSyncTargetSource = "config" | "rollout" | "sqlite" | "manual";
+type UpdateStage = "downloading" | "writing" | "launching";
 
-type ProviderSyncTargetOption = {
-  id: string;
-  sources: ProviderSyncTargetSource[];
-  isCurrentProvider: boolean;
-  isManual: boolean;
-  isSaved: boolean;
-  isResolvable: boolean;
-  unavailableReason: string | null;
+type UpdateProgressEvent = {
+  stage: UpdateStage;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+  elapsedMs: number;
 };
-
-type ProviderSyncTargetsPayload = {
-  currentProvider: string;
-  targets: ProviderSyncTargetOption[];
-};
-
-type ProviderSyncTargetsResult = CommandResult<ProviderSyncTargetsPayload>;
-
-type ProviderSyncProgress = {
-  active: boolean;
-  percent: number;
-  message: string;
-  result: CommandResult<ProviderSyncPayload> | null;
-};
-
-type TaskProgress = {
-  active: boolean;
-  percent: number;
-  message: string;
-};
-
-type LogsResult = CommandResult<{
-  path: string;
-  text: string;
-  lines: number;
-  truncated: boolean;
-  fileSize: number;
-}>;
-
-type DiagnosticsResult = CommandResult<{
-  report: string;
-}>;
-
-type WatcherResult = CommandResult<{
-  enabled: boolean;
-  disabled_flag: string;
-}>;
 
 type InstallResult = CommandResult<{
   silent_shortcut: { installed: boolean; path: string | null };
   management_shortcut: { installed: boolean; path: string | null };
-}>;
-
-type UpdateResult = CommandResult<{
-  currentVersion: string;
-  latestVersion?: string | null;
-  releaseSummary?: string;
-  assetName?: string | null;
-  assetUrl?: string | null;
-  updateAvailable?: boolean;
-  installedPath?: string;
-  progress?: number;
-}>;
-
-type ScriptMarketItem = {
-  id: string;
-  name: string;
-  description: string;
-  version: string;
-  author: string;
-  tags: string[];
-  homepage: string;
-  script_url: string;
-  sha256: string;
-  installed: boolean;
-  installedVersion: string;
-  updateAvailable: boolean;
-};
-
-type ScriptMarketResult = CommandResult<{
-  market: {
-    status: string;
-    message: string;
-    indexUrl: string;
-    updatedAt: string;
-    scripts: ScriptMarketItem[];
-  };
-  user_scripts: UserScriptInventory;
 }>;
 
 function providerSyncProgressMessage(result: CommandResult<ProviderSyncPayload>): string {
@@ -823,20 +395,6 @@ function providerSyncProgressMessage(result: CommandResult<ProviderSyncPayload>)
     prunedText,
     skippedText,
   ]);
-}
-
-const providerSyncSourceLabels: Record<ProviderSyncTargetSource, string> = {
-  config: t("配置"),
-  rollout: t("会话"),
-  sqlite: t("索引"),
-  manual: t("手动"),
-};
-
-function providerSyncTargetLabel(target: ProviderSyncTargetOption): string {
-  const labels = target.sources.map((source) => providerSyncSourceLabels[source]).filter(Boolean);
-  const current = target.isCurrentProvider ? [t("当前")] : [];
-  const unavailable = isProviderSyncTargetSelectable(target) ? [] : [t("供应商切换不可用")];
-  return [...labels, ...current, ...unavailable].join(" / ") || t("发现");
 }
 
 function syncMarketInstalledState(current: ScriptMarketResult | null, userScripts: UserScriptInventory): ScriptMarketResult | null {
@@ -868,249 +426,312 @@ type StartupResult = CommandResult<{
   showUpdate: boolean;
 }>;
 
-type ManagerNavigationIntent = {
-  page: "settings";
-  section?: "stepwise";
-};
-
-type Route = "overview" | "relay" | "grok" | "relayEnvironment" | "sessions" | "context" | "skills" | "weixin" | "enhance" | "dreamSkin" | "zedRemote" | "userScripts" | "maintenance" | "about" | "settings";
-type Theme = "dark" | "light";
-
 const MANAGER_NAVIGATION_EVENT = "manager-navigation-requested";
-const SETTINGS_STEPWISE_SECTION_ID = "settings-stepwise";
-
-const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string }> = [
-  { id: "overview", label: t("概览"), icon: LayoutDashboard },
-  { id: "relay", label: t("供应商配置"), icon: KeyRound },
-  { id: "sessions", label: t("会话管理"), icon: MessageCircle },
-  { id: "context", label: t("MCP&插件"), icon: Network },
-  { id: "weixin", label: t("微信连接"), icon: ScanLine },
-  { id: "enhance", label: t("Codex增强"), icon: Hammer },
-  { id: "dreamSkin", label: t("皮肤管理"), icon: Palette },
-  { id: "zedRemote", label: t("Zed 远程项目"), icon: ExternalLink },
-  { id: "userScripts", label: t("脚本市场"), icon: FileCode2 },
-  { id: "maintenance", label: t("安装维护"), icon: Wrench },
-  { id: "about", label: t("关于"), icon: Info },
-  { id: "settings", label: t("设置"), icon: Settings },
-  { id: "relayEnvironment", label: t("中转站环境配置检测"), icon: ShieldCheck },
-];
-
-const navigationSections: Array<{ label: string; routes: Route[]; placement?: "bottom" }> = [
-  {
-    label: t("工作区"),
-    routes: ["overview", "relay", "sessions", "context"],
-  },
-  {
-    label: t("扩展"),
-    routes: ["weixin", "enhance", "dreamSkin", "zedRemote", "userScripts"],
-  },
-  {
-    label: t("系统"),
-    routes: ["maintenance", "about", "settings"],
-    placement: "bottom",
-  },
-];
-
-const defaultSettings: BackendSettings = {
-  codexAppPath: "",
-  codexExtraArgs: [],
-  providerSyncEnabled: false,
-  providerSyncSavedProviders: [],
-  providerSyncManualProviders: [],
-  providerSyncLastSelectedProvider: "",
-  relayProfilesEnabled: true,
-  enhancementsEnabled: true,
-  codexAppPluginMarketplaceUnlock: true,
-  codexAppModelWhitelistUnlock: true,
-  codexAppSessionDelete: true,
-  codexAppMarkdownExport: true,
-  codexAppPasteFix: false,
-  codexAppForceChineseLocale: true,
-  codexAppFastStartup: false,
-  codexAppThreadIdBadge: false,
-  codexAppConversationView: false,
-  codexAppThreadScrollRestore: true,
-  codexAppZedRemoteOpen: true,
-  zedRemoteOpenStrategy: "addToFocusedWorkspace",
-  zedRemoteProjectRegistryEnabled: true,
-  zedRemoteSyncToZedSettings: false,
-  codexAppUpstreamWorktreeCreate: true,
-  codexAppNativeMenuPlacement: true,
-  codexAppNativeMenuLocalization: true,
-  codexAppServiceTierControls: false,
-  codexAppPetRealMouseLook: false,
-  codexAppStepwiseEnabled: false,
-  codexAppAnswerOutlineEnabled: false,
-  codexAppStepwiseDirectSend: false,
-  codexAppStepwiseProtocol: "chat_completions",
-  codexAppStepwiseGenerationMode: "auto",
-  codexAppStepwiseBaseUrl: "",
-  codexAppStepwiseApiKey: "",
-  codexAppStepwiseApiKeyEnv: "CODEX_STEPWISE_API_KEY",
-  codexAppStepwiseModel: "",
-  codexAppStepwiseMaxItems: 4,
-  codexAppStepwiseMaxInputChars: 6000,
-  codexAppStepwiseMaxOutputTokens: 500,
-  codexAppStepwiseTimeoutMs: 8000,
-  codexAppImageOverlayEnabled: false,
-  codexAppImageOverlayPath: "",
-  codexAppImageOverlayOpacity: 35,
-  codexAppImageOverlayFitMode: "fit",
-  codexAppDreamSkinEnabled: false,
-  codexAppDreamSkinPaused: false,
-  codexAppDreamSkinTheme: "pink",
-  codexAppDreamSkinThemeConfig: defaultDreamSkinTheme(),
-  codexAppDreamSkinImagePath: "",
-  codexGoalsEnabled: false,
-  weixinConnectEnabled: false,
-  weixinConnectBaseUrl: "https://ilinkai.weixin.qq.com",
-  weixinConnectToken: "",
-  weixinConnectAccountId: "",
-  weixinConnectAllowFrom: "",
-  weixinConnectRouteTag: "",
-  weixinConnectWorkDir: "",
-  weixinConnectModel: "",
-  weixinConnectSandbox: "read-only",
-  weixinConnectCodexPath: "",
-  launchMode: "patch",
-  relayBaseUrl: "",
-  relayApiKey: "",
-  relayProfiles: [
-    {
-      id: "default",
-      name: t("默认中转"),
-      model: "",
-      baseUrl: "",
-      upstreamBaseUrl: "",
-      apiKey: "",
-      protocol: "responses",
-      relayMode: "official",
-      officialMixApiKey: false,
-      hideOfficialUsageAlert: false,
-      testModel: "",
-      configContents: "",
-      authContents: "",
-      useCommonConfig: true,
-      contextSelection: emptyContextSelection(),
-      contextSelectionInitialized: true,
-      contextWindow: "",
-      autoCompactLimit: "",
-      modelList: "",
-      modelWindows: "",
-      modelAutoCompact: "",
-      modelMetadata: "",
-      modelVlm: "",
-      vlmApiKey: "",
-      vlmModel: "",
-      vlmBaseUrl: "",
-      userAgent: "",
-      sub2apiEnabled: false,
-      sub2apiMultiplier: "",
-    },
-  ],
-  relayCommonConfigContents: "",
-  relayContextConfigContents: "",
-  activeRelayId: "default",
-  aggregateRelayProfiles: [],
-  activeAggregateRelayId: "",
-  relayTestModel: "gpt-5.4-mini",
-};
+/** 后端存下网页导入 / 一键换肤待确认项后发出（`src-tauri/src/lib.rs`）。 */
+const PENDING_IMPORT_CHANGED_EVENT = "manager-pending-import-changed";
+/** 窗口聚焦触发的概览刷新最短间隔。 */
+const FOCUS_REFRESH_MIN_INTERVAL_MS = 5_000;
+/** 轻量检查 Codex 进程是否还在的间隔（只在管理器窗口可见时查）。 */
+const codexRunningPollMs = 5_000;
 
 export function App() {
-  const [theme, setTheme] = useState<Theme>(() => loadInitialTheme());
-  const [route, setRoute] = useState<Route>(() => loadInitialRoute());
-  const [pendingSettingsSection, setPendingSettingsSection] = useState<ManagerNavigationIntent["section"] | null>(null);
-  const [notice, setNotice] = useState<{ title: string; message: string; status?: Status } | null>(null);
-  const [confirmDialog, setConfirmDialog] = useState<{
-    title: string;
-    message: string;
-    confirmText: string;
-    cancelText: string;
-    resolve: (confirmed: boolean) => void;
+  const [configTarget, setConfigTarget] = useState<ConfigTarget | null>(null);
+  const language = useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage);
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => loadThemePreference());
+  const [systemDark, setSystemDark] = useState(() => systemPrefersDark());
+  const theme: Theme = resolveTheme(themePreference, systemDark);
+  const [route, setRouteState] = useState<Route>(() => loadInitialRoute());
+  // 启动后空闲时把按需加载的页面代码预先读进来：第一次切到这些页面也不用等（见 lazy-page.tsx）。
+  useEffect(() => preloadLazyPages(), []);
+  // 轮询、事件回调里读当前页用（闭包里的 route 可能是旧的）。
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  /** 合并后的「设置」页里要滚到的分组（原来跳「关于」的地方滚到版本与更新、日志）。 */
+  const [settingsFocus, setSettingsFocus] = useState<string | null>(() => initialSettingsFocus());
+  /** 设置模式里整体设置页当前显示的卡片（一个分类一页）；深链到某张卡片时换到它所在的分类。 */
+  const [settingsSections, setSettingsSections] = useState<string[]>(() => settingsSectionsFor(initialSettingsFocus() ?? "app-settings-general"));
+  /** 从旧的「旧版代理设置」入口进来：「连接与供应商」页直接展开「高级」。 */
+  const [relayAdvancedOpen, setRelayAdvancedOpen] = useState(() => initialPreviewRoute() === "relayEnvironment");
+  const [relayCommonOpen, setRelayCommonOpen] = useState(false);
+  /** 通用配置页有没保存的修改：侧栏切页离开前先确认，不悄悄丢掉草稿。 */
+  const relayCommonDirty = useRef(false);
+  const setRoute = useCallback((next: Route) => {
+    const leave = () => {
+      relayCommonDirty.current = false;
+      setRelayCommonOpen(false);
+      setRouteState(next);
+    };
+    if (!relayCommonDirty.current) {
+      leave();
+      return;
+    }
+    void appConfirm(t("有未保存的修改，确定放弃吗？"), { title: t("放弃修改"), confirmText: t("放弃"), danger: true })
+      .then(discard => { if (discard) leave(); });
+  }, []);
+  /** 进设置模式前停的页面：侧栏「返回」回到这里。 */
+  const lastMainRoute = useRef<Route>("home");
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [liveConflictDialog, setLiveConflictDialog] = useState<{
+    profileName: string;
+    resolve: (choice: LiveConflictResolution | null) => void;
   } | null>(null);
   const [sessionIndexCleanupDialog, setSessionIndexCleanupDialog] = useState<{
     candidates: SessionIndexCleanupCandidate[];
     resolve: (selectedIds: string[] | null) => void;
   } | null>(null);
   const [overview, setOverview] = useState<OverviewResult | null>(null);
-  const [settings, setSettings] = useState<SettingsResult | null>(null);
+  const [settings, setSettingsWithRuntime] = useState<SettingsResult | null>(null);
+  // 只有 refresh_user_script_inventory / reload_user_scripts 的返回值问过 Codex 页面、带各拓展的运行状态，
+  // 它们用 setSettingsWithRuntime 整份替换。其余命令（保存设置、切「下次启动跳过拓展」、保存拓展配置、
+  // 外部改设置后重新读取……）返回的 user_scripts 只扫了磁盘，启用的拓展一律是兜底的 not_loaded：
+  // 直接替换会把本地列表里的「已加载」全冲成「未加载」，所以默认的 setSettings 沿用上一份清单的运行状态。
+  const setSettings = useCallback((next: SetStateAction<SettingsResult | null>) => {
+    setSettingsWithRuntime((current) => {
+      const value = typeof next === "function" ? next(current) : next;
+      if (!value || !current || value.user_scripts === current.user_scripts) return value;
+      const userScripts = keepUserScriptRuntime(current.user_scripts, value.user_scripts);
+      return userScripts === value.user_scripts ? value : { ...value, user_scripts: userScripts };
+    });
+  }, []);
+  const [legacyDisconnectOpen, setLegacyDisconnectOpen] = useState(false);
+  const [disconnectBusy, setDisconnectBusy] = useState(false);
+  /** 断开本地服务成功后要切到的直连供应商：经本地服务时在列表里点了某个直连供应商的「使用」。 */
+  const legacyDisconnectThen = useRef<string | null>(null);
+  const [imageSettingsRequested, setImageSettingsRequested] = useState(false);
+  const [addDirectProviderRequested, setAddDirectProviderRequested] = useState(false);
+  /** 从 Claude「供应商」点「在 Codex 里编辑」跳过来时，打开对应的直连供应商编辑页。 */
+  const [editCodexRelayId, setEditCodexRelayId] = useState<string | null>(null);
+  // 外部改设置时要拿「上次读到的设置」与当前编辑比对，监听回调里读这个 ref 拿最新值。
+  const settingsRef = useRef<SettingsResult | null>(null);
+  settingsRef.current = settings;
   const [weixinStatus, setWeixinStatus] = useState<WeixinConnectStatusResult | null>(null);
   const [weixinQr, setWeixinQr] = useState<WeixinQrResult | null>(null);
-  const [relay, setRelay] = useState<RelayResult | null>(null);
   const [relayFiles, setRelayFiles] = useState<RelayFilesResult | null>(null);
   const [envConflicts, setEnvConflicts] = useState<EnvConflictsResult | null>(null);
   const [relayEnvironment, setRelayEnvironment] = useState<RelayEnvironmentResult | null>(null);
   const [ccsProviders, setCcsProviders] = useState<CcsProvidersResult | null>(null);
-  const [pendingProviderImport, setPendingProviderImport] = useState<ProviderImportRequest | null>(null);
+  const [pendingProviderImport, setPendingProviderImport] = useState<PendingProviderImport | null>(null);
+  const [pendingResourceImport, setPendingResourceImport] = useState<PendingResourceImportPayload | null>(null);
+  const [resourceImportBusy, setResourceImportBusy] = useState(false);
   const [localSessions, setLocalSessions] = useState<LocalSessionsResult | null>(null);
-  const [sessionShareUrl, setSessionShareUrl] = useState("");
-  const [zedRemoteProjects, setZedRemoteProjects] = useState<ZedRemoteProjectsResult | null>(null);
+  const localSessionsRef = useRef(localSessions);
+  localSessionsRef.current = localSessions;
   const [liveContextEntries, setLiveContextEntries] = useState<CodexContextEntries | null>(null);
   const [logs, setLogs] = useState<LogsResult | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsResult | null>(null);
   const [watcher, setWatcher] = useState<WatcherResult | null>(null);
-  const [dreamSkinStatus, setDreamSkinStatus] = useState<DreamSkinRuntimeResult | null>(null);
-  const [dreamSkinVerification, setDreamSkinVerification] = useState<DreamSkinVerificationResult | null>(null);
-  const [dreamSkinLibrary, setDreamSkinLibrary] = useState<DreamSkinThemeLibrary | null>(null);
-  const [dreamSkinMarket, setDreamSkinMarket] = useState<DreamSkinMarketResult | null>(null);
-  const [dreamSkinCommunity, setDreamSkinCommunity] = useState<DreamSkinCommunityResult | null>(null);
+  // 皮肤界面已移到 Codex 里；管理器只留网页一键换肤确认和「恢复默认皮肤」急救入口。
   const [pendingDreamSkinCommunity, setPendingDreamSkinCommunity] = useState("");
-  const [selectedDreamSkinTheme, setSelectedDreamSkinTheme] = useState("builtin");
-  const [savedDreamSkinThemeDraft, setSavedDreamSkinThemeDraft] = useState<DreamSkinThemeDraft | null>(null);
-  const [dreamSkinThemeDraft, setDreamSkinThemeDraft] = useState<DreamSkinThemeDraft | null>(null);
-  const [pendingDreamSkinRestart, setPendingDreamSkinRestart] = useState<PendingDreamSkinRestart | null>(null);
-  const [dreamSkinUnsavedDialog, setDreamSkinUnsavedDialog] = useState(false);
-  const dreamSkinPendingActionRef = useRef<(() => void) | null>(null);
+  const [dreamSkinCommunityInstalling, setDreamSkinCommunityInstalling] = useState(false);
+  const dreamSkinCommunityInstallingRef = useRef(false);
+  const [dreamSkinRestartPending, setDreamSkinRestartPending] = useState(false);
+  const [pendingExtensionPrepared, setPendingExtensionPrepared] = useState<PreparedCommunityExtension | null>(null);
+  const pendingExtensionBusyRef = useRef(false);
   const [update, setUpdate] = useState<UpdateResult | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  /** 正在看的拓展页面（route === "extension" 时）。 */
+  const [extensionPageKey, setExtensionPageKey] = useState<string | null>(null);
+  /** 被拓展顶替、但用户点了「查看内置页面」的路由。 */
+  const [builtinPagesShown, setBuiltinPagesShown] = useState<Set<string>>(() => new Set());
+  const [tourOpen, setTourOpen] = useState(false);
+  // 启动引导：setupOpen 表示还没做完也没关掉（侧栏有进度卡），wizardOpen 表示两步向导正开着。
+  const [setupOpen, setSetupOpen] = useState(setupCardNeeded);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  // 从设置里「重新打开引导」时换一个 key，让向导从第一步重新开始。
+  const [setupRun, setSetupRun] = useState(0);
+  // 侧栏底部给进度卡留的位置（设置模式的侧栏没有）。
+  const [setupSlot, setSetupSlot] = useState<HTMLDivElement | null>(null);
+  // 向导只在它从没出现过时自动打开，而且等设置文件读回来再决定（#2902 / #2936）：页面本地存储会丢，
+  // 设置文件里可能记着它出现过。判定期间进度卡也先不出，免得它先闪一下再被向导盖住。
+  // 由启动流程在设置读回来后判定一次（见下方启动 effect）。
+  const [setupChecking, setSetupChecking] = useState(setupAutoOpenPossible);
+  const closeSetup = (completed: boolean) => {
+    saveSetupState(completed ? "completed" : "dismissed");
+    setSetupOpen(false);
+    setWizardOpen(false);
+  };
+  const closeTour = useCallback(() => {
+    // 看完或跳过都记下来，下次不再自动弹出；设置页里可以重新打开。
+    try { window.localStorage.setItem(TOUR_STORAGE_KEY, String(TOUR_VERSION)); } catch { /* 存不了就只影响本次 */ }
+    setTourOpen(false);
+  }, []);
+  // 「会话」页默认看所有 Agent；切到 Codex 页签才是带删除 / 归档 / 修复的完整会话管理。
+  // 会话页默认看 Codex 的完整会话管理（删除、归档、移动、撤销都在这里）。
+  const [sessionTab, setSessionTab] = useState<SessionTab>("codex");
+  const [recoveryRefreshRequest, setRecoveryRefreshRequest] = useState(0);
+  /** 请求日志打开时的 Agent 过滤（从别的页面带着 Agent 跳过去时设置，用一次就清掉）。 */
+  const [requestLogAgentFilter, setRequestLogAgentFilter] = useState<"all" | "codex" | "claude" | "grok">("all");
+  const [requestLogFocus, setRequestLogFocus] = useState<RequestLogFocus>({});
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (wizardOpen || tourOpen) return;
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [wizardOpen, tourOpen]);
+  useEffect(() => {
+    if (wizardOpen || tourOpen) setPaletteOpen(false);
+  }, [wizardOpen, tourOpen]);
+  const [updatePrompt, setUpdatePrompt] = useState<UpdateResult | null>(null);
+  const updateNotifications = useRef(new UpdateNotifications());
+  const updateCheckPending = useRef<{ manual: boolean } | null>(null);
+  const updateInstallPending = useRef(false);
+  // 更新提醒偏好以已保存的设置为准；草稿里的开关等自动保存落盘后才生效。
+  const savedUpdateChannel = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settings) return;
+    updateNotifications.current.setPreferences(updatePreferencesFrom(settings.settings));
+    const channel = settings.settings.updateChannel || "stable";
+    // 切换通道后，不再展示、复用或自动下载旧通道的检查结果。
+    if (savedUpdateChannel.current !== null && savedUpdateChannel.current !== channel) {
+      updateCheckPending.current = null;
+      setUpdate(null);
+      setUpdatePrompt(null);
+    }
+    savedUpdateChannel.current = channel;
+  }, [settings]);
+  const [updateDownload, setUpdateDownload] = useState<UpdateDownloadState | null>(null);
+  const updateDownloadPending = useRef<string | null>(null);
+  /** 正在进行的后台下载：点「安装」时先等它下完，不再并行下第二份（两份同时写同一个文件会坏）。 */
+  const updateDownloadPromise = useRef<Promise<void> | null>(null);
   const [updateInstallProgress, setUpdateInstallProgress] = useState<TaskProgress>({
     active: false,
     percent: 0,
     message: t("尚未运行安装包更新。"),
   });
   const [scriptMarket, setScriptMarket] = useState<ScriptMarketResult | null>(null);
+  const marketRequest = useRef<Promise<ScriptMarketResult | null> | null>(null);
+  const inventorySequence = useRef(0);
+  const [publishExtensionId, setPublishExtensionId] = useState("");
   const [launchForm, setLaunchForm] = useState({
     appPath: "",
     debugPort: "9229",
     helperPort: "57321",
   });
   const prevLaunchStatusRef = useRef<string | null>(null);
+  const overviewRequestSequence = useRef(0);
+  const launchPendingRef = useRef(false);
+  const [launchPending, setLaunchPending] = useState(false);
+  /** 侧栏 Claude 行的启动键：本地模式状态读一次、动作完成后再读一次（读状态要查进程和钥匙串，不轮询）。 */
+  const [claudeLocalRun, setClaudeLocalRun] = useState<CommandResult<ClaudeLocalStatus> | null>(claudeLocalMemo.status);
+  const [claudeLocalRunBusy, setClaudeLocalRunBusy] = useState(false);
+  const [multiLaunchPending, setMultiLaunchPending] = useState<string | null>(null);
+  const [multiLaunchInstances, setMultiLaunchInstances] = useState<MultiLaunchInstance[]>([]);
+  const [multiLaunchInstancesLoading, setMultiLaunchInstancesLoading] = useState(false);
+  const [multiLaunchActionPending, setMultiLaunchActionPending] = useState<string | null>(null);
+  const multiLaunchInstancesRequestRef = useRef(false);
   const [settingsForm, setSettingsForm] = useState<BackendSettings>({ ...defaultSettings });
+  // 左侧 Agent 切换栏的数据源。后端是唯一事实来源，不落 localStorage —— 多窗口
+  // 同时开着时才不会各说各话。
+  const [toolEntries, setToolEntries] = useState<ToolEntry[]>([]);
+  const [activeTool, setActiveTool] = useState<ToolId>("codex");
+  useEffect(() => {
+    if (!globalNavigationRoutes.includes(route)) lastAgentRoute.set(activeTool, route);
+  }, [route, activeTool]);
   const [providerSyncProgress, setProviderSyncProgress] = useState<ProviderSyncProgress>({
     active: false,
     percent: 0,
     message: t("尚未运行历史会话修复。"),
     result: null,
   });
-  const [pluginMarketplaceProgress, setPluginMarketplaceProgress] = useState<TaskProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未运行插件市场修复。"),
-  });
-  const [remotePluginMarketplace, setRemotePluginMarketplace] = useState<RemotePluginMarketplaceResult | null>(null);
-  const [remotePluginMarketplaceProgress, setRemotePluginMarketplaceProgress] = useState<TaskProgress>({
-    active: false,
-    percent: 0,
-    message: t("尚未检查官方远端插件缓存。"),
-  });
   const [providerSyncTargets, setProviderSyncTargets] = useState<ProviderSyncTargetsResult | null>(null);
+  const [sessionIndexRepairActive, setSessionIndexRepairActive] = useState(false);
+  const sessionIndexRepairRunning = useRef(false);
+  const sessionIndexReportLoading = useRef(false);
+  const [sessionIndexRepairReport, setSessionIndexRepairReport] = useState<SessionIndexRepairReport | null>(null);
+  const [sessionIndexRepairReportError, setSessionIndexRepairReportError] = useState<string | null>(null);
   const [selectedProviderSyncTarget, setSelectedProviderSyncTarget] = useState("");
-  const [removeOwnedData, setRemoveOwnedData] = useState(false);
+  const [autoTakeover, setAutoTakeoverState] = useState<AutoTakeoverResult | null>(null);
   const [relaySwitching, setRelaySwitching] = useState(false);
-  const dreamSkinDraftDirty = Boolean(
-    savedDreamSkinThemeDraft
-      && dreamSkinThemeDraft
-      && isDreamSkinDraftDirty(savedDreamSkinThemeDraft, dreamSkinThemeDraft),
-  );
   const settingsDirty = useMemo(
     () => Boolean(settings && !backendSettingsEqual(settingsForm, settings.settings)),
     [settings, settingsForm],
   );
 
-  const call = <T,>(command: string, args?: Record<string, unknown>) => invoke<T>(command, args);
+  /// 保存撞上 settings_revision_conflict（后台 token 刷新等抢先写盘）时自动恢复：
+  /// 拉最新设置，把本次提交的编辑 rebase 上去、合并外部轮换的登录 token 后重试一次；
+  /// 再次冲突或读取失败返回 null，由调用方按原逻辑抛错、保留草稿。
+  const retrySaveSettingsAfterConflict = async <T,>(
+    args: Record<string, unknown> | undefined,
+    snapshot: BackendSettings | undefined,
+  ): Promise<T | null> => {
+    const previous = settingsRef.current?.settings;
+    if (!snapshot || !previous) return null;
+    let latest: SettingsResult;
+    try {
+      latest = await invoke<SettingsResult>("load_settings");
+    } catch {
+      return null;
+    }
+    if (!latest || !isSuccessStatus(latest.status)) return null;
+    const base = normalizeSettings(previous);
+    const fresh = normalizeSettings(latest.settings);
+    const merged = mergeRotatedAuthContents(
+      rebaseSettingsEdits(normalizeSettings(snapshot), base, fresh),
+      base,
+      fresh,
+    );
+    try {
+      const retried = await invoke<T>("save_settings", {
+        ...args,
+        settings: merged,
+        expectedRevision: merged.revision || "",
+      });
+      const response = retried as { message?: string };
+      if (response?.message?.includes("settings_revision_conflict")) return null;
+      return retried;
+    } catch {
+      return null;
+    }
+  };
+
+  const call = <T,>(command: string, args?: Record<string, unknown>) => {
+    const snapshot = args?.settings as BackendSettings | undefined;
+    // 导入时保留预览版本，禁止冲突后用最新版本自动重试旧规则。
+    if (command === "save_settings" && snapshot?.importPreviewRevision) {
+      return invoke<T>("save_imported_settings", { settings: snapshot, expectedRevision: snapshot.importPreviewRevision });
+    }
+    return invoke<T>(command, command === "save_settings"
+      ? { ...args, expectedRevision: snapshot?.revision || "" }
+      : args).then(async (result) => {
+        const response = result as { message?: string };
+        if (command === "save_settings" && response?.message?.includes("settings_revision_conflict")) {
+          const recovered = await retrySaveSettingsAfterConflict<T>(args, snapshot);
+          if (recovered !== null) return recovered;
+          // 所有保存调用都保留当前草稿，不能把失败响应当成新表单回填。
+          throw new Error(response.message);
+        }
+        return result;
+      });
+  };
 
   const logDiagnostic = (event: string, detail: Record<string, unknown> = {}) => {
     void invoke("write_diagnostic_event", { event, detail }).catch(() => {});
   };
+
+  // 把管理器的语言选择（zh / en）静默同步进 settings.json，供 Codex 注入页实时跟随。
+  const syncedUiLanguageRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settings?.settings) return;
+    const saved = settings.settings.uiLanguage || "";
+    if (saved === language || syncedUiLanguageRef.current === `${settings.settings.revision || ""}:${language}`) return;
+    syncedUiLanguageRef.current = `${settings.settings.revision || ""}:${language}`;
+    void call<SettingsResult>("save_settings", {
+      settings: { ...settings.settings, uiLanguage: language },
+    }).then((result) => {
+      if (!result?.settings) return;
+      setSettings(result);
+      setSettingsForm((prev) => ({
+        ...prev,
+        uiLanguage: result.settings.uiLanguage,
+        revision: result.settings.revision,
+      }));
+    }).catch(() => {});
+  }, [language, settings?.settings?.uiLanguage, settings?.settings?.revision]);
 
   const run = async <T,>(task: () => Promise<T>): Promise<T | null> => {
     try {
@@ -1121,13 +742,64 @@ export function App() {
     }
   };
 
-  const refreshOverview = async (silent = false) => {
-    const result = await run(() => call<OverviewResult>("load_overview"));
+  const refreshTools = async (silent = true) => {
+    const result = await run(() => call<ToolsResult>("list_tools"));
     if (result) {
+      setToolEntries(expandSidebarTools((result.tools ?? []).filter((tool) => !hiddenSidebarTools.has(tool.id))));
+      setActiveTool(visibleActiveTool(result.activeTool));
+      if (!silent) showResultNotice(t("工具列表"), result, { silentSuccess: true });
+    }
+    return result;
+  };
+
+  /// 切换侧栏聚焦的工具。纯 UI 状态：写回 settings.json 的 `activeTool`，
+  /// 不触发任何供应商配置写入 —— 切工具 ≠ 切供应商。
+  /// 传了 `destination` 就在切换成功后直接落到那一页（侧栏点 Agent 或它的子页面时用）。
+  const switchTool = async (toolId: ToolId, destination?: Route) => {
+    if (toolId === activeTool) {
+      if (destination) await navigate(destination, { fromSwitch: true });
+      // 通用页面占据整个右侧，点击当前 Agent 也要能回到它的工作区。
+      else if (globalNavigationRoutes.includes(route)) await navigate(agentEntryRoute(toolId), { fromSwitch: true });
+      return;
+    }
+    const target = toolEntries.find((tool) => tool.id === toolId);
+    if (target && !target.switchable) {
+      showNotice(t("该工具暂不可切换"), tf("{0} 的供应商配置还没接入，切过去只会显示空列表。", [target.name]), "failed");
+      return;
+    }
+    setActiveTool(toolId);
+    const next = { ...settingsForm, activeTool: toolId };
+    setSettingsForm(next);
+    // 供应商页是跟着工具走的，切工具后如果当前页不属于新工具就跳到它自己的页。
+    // 设置页也只属于 Codex，同样按这条规则跳走。
+    const currentRoute = routes.find((candidate) => candidate.id === route);
+    if (!pageVisibleForTool(currentRoute, toolId)) {
+      setRoute(agentHomeRoute[toolId] ?? "relay");
+    }
+    const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
+    if (result) {
+      setSettings(result);
+      setSettingsForm(normalizeSettings(result.settings));
+      // 先保存 Agent 选择，再离开通用页；失败时保留原页面与布局。
+      if (destination) await navigate(destination, { fromSwitch: true });
+      else if (globalNavigationRoutes.includes(route)) await navigate(agentEntryRoute(toolId), { fromSwitch: true });
+    } else {
+      // 写盘失败就回滚 UI，别让侧栏显示一个没保存的状态。
+      setActiveTool(activeTool);
+      void refreshSettings(true);
+    }
+  };
+
+  const refreshOverview = async (silent = false) => {
+    const requestSequence = ++overviewRequestSequence.current;
+    const result = await run(() => call<OverviewResult>("load_overview"));
+    if (result && requestSequence === overviewRequestSequence.current) {
       // 崩溃检测：进程从运行状态变为停止/失败 → 弹出通知
       const prev = prevLaunchStatusRef.current;
       const current = result.latest_launch?.status;
-      if (prev && prev === "running" && current && (current === "stopped" || current === "failed" || current === "crashed")) {
+      // 用户在侧栏点了「停止」不算意外停止。
+      const stoppedByUser = result.latest_launch?.phase === "user_stopped";
+      if (prev && prev === "running" && current && !stoppedByUser && (current === "stopped" || current === "failed" || current === "crashed")) {
         showNotice(t("Codex 意外停止"), tf("进程状态：{0}。是否要重新启动？", [current]), "failed");
       }
       prevLaunchStatusRef.current = current ?? null;
@@ -1136,12 +808,43 @@ export function App() {
     }
   };
 
+  // Computer Use 和 Claude 增强页的开关、「启动引导出现过」的记号由后端单独写进 settings.json：只合并这些键和版本号，
+  // 别处没保存的草稿保持不动；否则表单里的旧版本号会让之后的保存全部报冲突（#2937）。
+  useEffect(() => {
+    const sync = async () => {
+      const result = await run(() => call<SettingsResult>("load_settings"));
+      if (!result) return;
+      const fresh = normalizeSettings(result.settings) as BackendSettings & Record<string, unknown>;
+      setSettings(result);
+      setSettingsForm((current) => {
+        const merged: Record<string, unknown> = { ...current, revision: fresh.revision };
+        for (const key of [
+          "computerUseMode", "computerUseApproval", "computerUsePip",
+          "claudeAppVoiceInput", "claudeAppLocalization", "claudeAppExtensions", "claudeAppComputerUse", "claudeAppBashTimeout", "claudeDesktopLocal",
+          // Claude 自动接管的开关也是后端单独写的（set_claude_auto_takeover）。
+          "claudeAppAutoTakeover",
+          // 「启动引导出现过」的记号也要带上：表单留着旧值，下一次整份保存会把刚记下的写回去。
+          "managerAgentFocus",
+          "nativeAuthSelection",
+        ]) merged[key] = fresh[key];
+        return merged as BackendSettings;
+      });
+    };
+    const handler = () => void sync();
+    window.addEventListener(BACKEND_SETTINGS_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(BACKEND_SETTINGS_CHANGED_EVENT, handler);
+    // 只在挂载时注册；run / call 只依赖稳定的 setter。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const refreshSettings = async (silent = false) => {
     const result = await run(() => call<SettingsResult>("load_settings"));
     if (result) {
       setSettings(result);
       const normalized = normalizeSettings(result.settings);
       setSettingsForm(normalized);
+      // 侧栏聚焦的工具以后端存的为准，避免刷新后跳回 codex。
+      setActiveTool(visibleActiveTool(normalized.activeTool));
       setLaunchForm((current) => ({
         ...current,
         appPath: current.appPath || result.settings.codexAppPath || "",
@@ -1161,80 +864,151 @@ export function App() {
     return result;
   };
 
-  const dreamSkinRequest = (screenshotPath?: string) => ({
+  const dreamSkinRequest = () => ({
     request: {
       debugPort: overview?.latest_launch?.debug_port ?? parsePort(launchForm.debugPort, 9229),
       helperPort: overview?.latest_launch?.helper_port ?? parsePort(launchForm.helperPort, 57321),
-      screenshotPath: screenshotPath || null,
     },
   });
 
-  const refreshDreamSkinStatus = async (silent = false) => {
-    const result = await run(() => call<DreamSkinRuntimeResult>("dream_skin_status", dreamSkinRequest()));
-    if (result) {
-      setDreamSkinStatus(result);
-      if (!silent || !isSuccessStatus(result.status)) {
-        showResultNotice(t("Dream Skin 状态"), result, { silentSuccess: true });
-      }
+  /// force 只在「刷新列表」时为 true：后端跳过清单缓存重新下载；其余时候用缓存。
+  const refreshScriptMarket = async (silent = false, force = false) => {
+    if (!force && marketRequest.current) {
+      await marketRequest.current;
+      return;
     }
-    return result;
+    const request = run(() => call<ScriptMarketResult>("refresh_script_market", { force }));
+    marketRequest.current = request;
+    const result = await request;
+    if (marketRequest.current !== request) return;
+    marketRequest.current = null;
+    if (!result) return;
+    const success = isSuccessStatus(result.status);
+    // 后台刷新只更新市场，不用网络请求开始时的清单覆盖刚切换的开关或设置。
+    setScriptMarket((current) => {
+      if (current && (!success || JSON.stringify(current.market) === JSON.stringify(result.market))) return current;
+      return result;
+    });
+    if (!silent || !success) showResultNotice(t("拓展"), result, { silentSuccess: true });
   };
 
-  const refreshScriptMarket = async (silent = false) => {
-    const result = await run(() => call<ScriptMarketResult>("refresh_script_market"));
-    if (result) {
-      setScriptMarket(result);
-      setSettings((current) => (current ? { ...current, user_scripts: result.user_scripts } : current));
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("脚本市场"), result, { silentSuccess: true });
-    }
-  };
-
-  const refreshUserScriptInventory = async () => {
+  const refreshUserScriptInventory = async (external = false) => {
+    const sequence = ++inventorySequence.current;
     const result = await run(() => call<SettingsResult>("refresh_user_script_inventory"));
-    if (result) {
-      setSettings(result);
+    if (result && sequence === inventorySequence.current) {
+      // 这份清单带页面运行状态（Codex 没开时就是实打实的「未加载」）：整份替换，不沿用旧状态。
+      if (external) {
+        setSettingsWithRuntime((current) => current ? { ...current, user_scripts: result.user_scripts } : result);
+      } else {
+        setSettingsWithRuntime(result);
+      }
       setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
     }
     return result;
+  };
+
+  const reloadUserScripts = async (silent = false) => {
+    const sequence = ++inventorySequence.current;
+    const result = await run(() => call<SettingsResult>("reload_user_scripts"));
+    if (result) {
+      // 热重载的结果就是最新的运行状态（失败时是「未加载」/「状态待确认」）：整份替换。
+      if (sequence === inventorySequence.current) {
+        setSettingsWithRuntime(result);
+        setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
+      }
+      showResultNotice(t("本地拓展"), result, { silentSuccess: silent });
+    }
+    return result?.status;
   };
 
   const installMarketScript = async (id: string) => {
     const result = await run(() => call<ScriptMarketResult>("install_market_script", { id }));
     if (result) {
-      setScriptMarket(result);
-      setSettings((current) => (current ? { ...current, user_scripts: result.user_scripts } : current));
-      showResultNotice(t("脚本市场"), result);
+      if (isSuccessStatus(result.status)) {
+        marketRequest.current = null;
+        setScriptMarket(result);
+        setSettings((current) => (current ? { ...current, user_scripts: result.user_scripts } : current));
+        await reloadUserScripts(true);
+      }
+      showResultNotice(t("拓展"), result);
     }
   };
 
-  const setUserScriptEnabled = async (key: string, enabled: boolean) => {
-    const result = await run(() => call<SettingsResult>("set_user_script_enabled", { key, enabled }));
+  const setUserScriptsEnabled = async (enabled: boolean, host: ExtensionHost = "codex") => {
+    const result = await run(() => call<SettingsResult>("set_user_scripts_enabled", { enabled, ...(host === "claude" ? { host } : {}) }));
+    if (!result) return;
+    setSettings(result);
+    setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
+    if (host === "claude" && isSuccessStatus(result.status)) {
+      setSettingsForm((current) => ({
+        ...current,
+        revision: result.settings.revision,
+        claudeAppExtensions: result.settings.claudeAppExtensions,
+      }));
+      if (claudeLocalizationMemo.status) {
+        claudeLocalizationMemo.status = { ...claudeLocalizationMemo.status, extensions: result.user_scripts?.claude_enabled === true };
+      }
+    }
+    showResultNotice(t("本地拓展"), result);
+    if (isSuccessStatus(result.status) && host === "codex") await reloadUserScripts();
+  };
+
+  const setUserScriptsSkipNextStart = async (skip: boolean) => {
+    const result = await run(() => call<SettingsResult>("set_user_scripts_skip_next_start", { skip }));
+    if (!result) return;
+    setSettings(result);
+    setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
+    showResultNotice(t("本地拓展"), result);
+  };
+
+  /// 保存拓展配置后热重载，页面侧的 ctx.config 才会读到新值。
+  /// merge：通用表单与拓展自己的面板都只覆盖实际改动项。
+  const setExtensionConfig = async (key: string, values: Record<string, unknown>, options: { silent?: boolean; merge?: boolean } = {}) => {
+    const result = await run(() => call<SettingsResult>("set_extension_config", { key, values, merge: options.merge === true }));
+    if (!result) return false;
+    ++inventorySequence.current;
+    setSettings(result);
+    // 自动保存（Agent 桌宠页）成功时不弹提示，失败照常提示。
+    showResultNotice(t("本地拓展"), result, { silentSuccess: options.silent === true });
+    if (!isSuccessStatus(result.status)) return false;
+    // 拓展用 ctx.onConfigUpdate 接住新配置时原地生效，不必整体热重载。
+    const live = await call<string>("update_extension_config_live", { key }).catch(() => "reload");
+    if (live !== "applied") await reloadUserScripts(options.silent === true);
+    return true;
+  };
+
+  /// 拓展管理器面板里的 codexPlusManager.toast()：用拓展名作标题的普通提示。
+  const showExtensionNotice = (title: string, message: string) => showNotice(title, message, "ok");
+
+  /// 启停单个拓展后热重载，Codex 页面才会真的装上 / 卸下它（与整体开关、保存配置一致）。
+  const setUserScriptEnabled = async (key: string, enabled: boolean, host: ExtensionHost = "codex") => {
+    const result = await run(() => call<SettingsResult>("set_user_script_enabled", { key, enabled, ...(host === "claude" ? { host } : {}) }));
     if (result) {
       setSettings(result);
       setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
-      showResultNotice(t("本地脚本"), result);
-      await refreshUserScriptInventory();
+      if (isSuccessStatus(result.status) && host === "codex") {
+        await reloadUserScripts();
+      } else {
+        showResultNotice(t("本地拓展"), result);
+        await refreshUserScriptInventory();
+      }
     }
   };
 
   const deleteUserScript = async (key: string) => {
     const script = settings?.user_scripts?.scripts?.find((item) => item.key === key);
     const name = script?.name || key;
-    if (!window.confirm(tf("删除脚本“{0}”？此操作会移除本地脚本文件。", [name]))) return;
+    const isPackage = script?.kind === "package";
+    const question = isPackage
+      ? tf("卸载拓展“{0}”？整个拓展文件夹会移进废纸篓，需要时可以从废纸篓找回。", [name])
+      : tf("删除脚本“{0}”？此操作会移除本地脚本文件。", [name]);
+    if (!(await appConfirm(question, { title: isPackage ? t("卸载拓展") : t("删除脚本"), confirmText: isPackage ? t("卸载") : t("删除"), danger: true }))) return;
     const result = await run(() => call<SettingsResult>("delete_user_script", { key }));
     if (result) {
       setSettings(result);
       setScriptMarket((current) => syncMarketInstalledState(current, result.user_scripts));
-      showResultNotice(t("本地脚本"), result);
-      await refreshUserScriptInventory();
-    }
-  };
-
-  const refreshRelay = async (silent = false) => {
-    const result = await run(() => call<RelayResult>("relay_status"));
-    if (result) {
-      setRelay(result);
-      if (!silent) showResultNotice(t("登录状态"), result, { silentSuccess: true });
+      showResultNotice(t("本地拓展"), result);
+      if (isSuccessStatus(result.status)) await reloadUserScripts(true);
     }
   };
 
@@ -1268,14 +1042,15 @@ export function App() {
   const removeEnvConflicts = async (names: string[]) => {
     const uniqueNames = Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)));
     if (!uniqueNames.length) return;
-    if (!window.confirm(tf("删除这些环境变量？\n\n{0}\n\n删除前会写入备份。", [uniqueNames.join("\n")]))) return;
+    if (!(await appConfirm(tf("删除这些环境变量？\n\n{0}\n\n删除前会写入备份。", [uniqueNames.join("\n")]), { title: t("删除环境变量"), confirmText: t("删除"), danger: true }))) return;
     const result = await run(() => call<RemoveEnvConflictsResult>("remove_env_conflicts", { request: { names: uniqueNames } }));
     if (result) {
-      setEnvConflicts({
+      setEnvConflicts((current) => ({
         status: result.status,
         message: result.message,
         conflicts: result.remaining,
-      });
+        sshRemoteLoopback: current?.sshRemoteLoopback ?? null,
+      }));
       showNotice(t("环境变量清理"), result.message, result.status);
     }
   };
@@ -1289,8 +1064,8 @@ export function App() {
     return result;
   };
 
-  const importCcsProviders = async () => {
-    const result = await run(() => call<SettingsResult>("import_ccs_providers"));
+  const importCcsProviders = async (bindings: Record<string, string> = {}, only?: string[]) => {
+    const result = await run(() => call<SettingsResult>("import_ccs_providers", { bindings, only }));
     if (result) {
       setSettings(result);
       setSettingsForm(normalizeSettings(result.settings));
@@ -1299,42 +1074,135 @@ export function App() {
     }
   };
 
+  /** 把 Magpie 里勾选的供应商导入成直连供应商（「从第三方导入」对话框）。 */
+  const importMagpieProviders = async (ids: string[]) => {
+    const result = await run(() => call<SettingsResult>("import_magpie_providers", { ids }));
+    if (result) {
+      setSettings(result);
+      setSettingsForm(normalizeSettings(result.settings));
+      showResultNotice(t("Magpie 导入"), result);
+    }
+  };
+
   const refreshPendingProviderImport = async (silent = true) => {
     const result = await run(() => call<PendingProviderImportResult>("load_pending_provider_import"));
     if (result) {
-      setPendingProviderImport(result.pending);
+      setPendingProviderImport(pendingProviderImportFromResult(result));
       if (!silent && !isSuccessStatus(result.status)) showResultNotice(t("Codex++ 导入"), result, { silentSuccess: true });
     }
     return result;
   };
 
+  // 确认 / 取消都带上弹窗展示时的指纹：期间被新链接覆盖时后端拒绝写入，弹窗换成新的那条重新确认。
   const confirmPendingProviderImport = async () => {
-    const result = await run(() => call<SettingsResult>("confirm_pending_provider_import"));
+    const fingerprint = pendingProviderImport?.fingerprint ?? "";
+    const result = await run(() => call<SettingsResult>("confirm_pending_provider_import", { fingerprint }));
     if (result) {
-      setPendingProviderImport(null);
       setSettings(result);
       setSettingsForm(normalizeSettings(result.settings));
       showResultNotice(t("Codex++ 导入"), result);
+      if (isSuccessStatus(result.status)) setPendingProviderImport(null);
+      else await refreshPendingProviderImport(true);
       await refreshCcsProviders(true);
     }
   };
 
   const dismissPendingProviderImport = async () => {
-    const result = await run(() => call<PendingProviderImportResult>("dismiss_pending_provider_import"));
+    const fingerprint = pendingProviderImport?.fingerprint ?? null;
+    const result = await run(() => call<PendingProviderImportResult>("dismiss_pending_provider_import", { fingerprint }));
     if (result) {
-      setPendingProviderImport(null);
+      setPendingProviderImport(isSuccessStatus(result.status) ? pendingProviderImportFromResult(result) : null);
       showResultNotice(t("Codex++ 导入"), result, { silentSuccess: true });
     }
   };
 
-  const refreshLocalSessions = async (silent = false, offset = 0): Promise<LocalSessionsResult | null> => {
+  const refreshPendingResourceImport = async () => {
+    try {
+      const result = await invoke<{ status?: string; pending?: PendingResourceImportPayload["request"] | null; fingerprint?: string }>(
+        "resource_import_request",
+        { action: "loadPending" },
+      );
+      if (result?.status === "ok" && result.pending && result.fingerprint) {
+        setPendingResourceImport({ request: result.pending, fingerprint: result.fingerprint });
+      } else {
+        setPendingResourceImport(null);
+      }
+    } catch {
+      // 忽略后台启动读取失败
+    }
+  };
+
+  const confirmPendingResourceImport = async (options: ResourceImportConfirmOptions) => {
+    if (!pendingResourceImport || resourceImportBusy) return;
+    setResourceImportBusy(true);
+    try {
+      const result = await invoke<{ status?: string; message?: string; changed?: boolean; kind?: string }>(
+        "resource_import_request",
+        {
+          action: "confirmPending",
+          payload: {
+            fingerprint: pendingResourceImport.fingerprint,
+            agents: options.agents,
+            applyPrompt: options.applyPrompt,
+          },
+        },
+      );
+      if (result?.status === "ok") {
+        setPendingResourceImport(null);
+        showNotice(t("一键导入"), result.message || t("导入成功。"), "ok");
+        if (result.kind === "mcp") {
+          void refreshSettings(true);
+        }
+      } else {
+        showNotice(t("一键导入"), result?.message || t("导入失败。"), "failed");
+        if (result?.changed) {
+          await refreshPendingResourceImport();
+        }
+      }
+    } catch (error) {
+      showNotice(t("一键导入"), stringifyError(error), "failed");
+    } finally {
+      setResourceImportBusy(false);
+    }
+  };
+
+  const dismissPendingResourceImport = async () => {
+    const fingerprint = pendingResourceImport?.fingerprint ?? null;
+    try {
+      const result = await invoke<{ status?: string; pending?: PendingResourceImportPayload["request"] | null; fingerprint?: string }>(
+        "resource_import_request",
+        { action: "dismissPending", payload: { fingerprint } },
+      );
+      if (result?.status === "ok" && result.pending && result.fingerprint) {
+        setPendingResourceImport({ request: result.pending, fingerprint: result.fingerprint });
+      } else {
+        setPendingResourceImport(null);
+      }
+    } catch {
+      setPendingResourceImport(null);
+    }
+  };
+
+  /** 会话页的搜索词和归档筛选；导航、删除后的刷新沿用最近一次的条件。 */
+  const localSessionFilter = useRef<LocalSessionFilter>({ query: "", archived: false });
+  const localSessionRequest = useRef(0);
+  const updateLocalSessionFilter = (filter: LocalSessionFilter) => {
+    if (!sameLocalSessionFilter(localSessionFilter.current, filter)) localSessionRequest.current += 1;
+    localSessionFilter.current = filter;
+  };
+  const refreshLocalSessions = async (silent = false, offset = 0, filter?: LocalSessionFilter): Promise<LocalSessionsResult | null> => {
+    if (filter) updateLocalSessionFilter(filter);
+    const requestedFilter = localSessionFilter.current;
+    const { query, archived, sourceGroupKey = null } = requestedFilter;
+    const sequence = ++localSessionRequest.current;
     const result = await run(() =>
       call<LocalSessionsResult>("list_local_sessions", {
-        request: { offset, limit: 50 },
+        request: { offset, limit: 50, query, archived, sourceGroupKey },
       }),
     );
     if (result) {
-      if (!result.sessions.length && result.offset > 0) {
+      if (sequence !== localSessionRequest.current || !sameLocalSessionFilter(requestedFilter, localSessionFilter.current)) return null;
+      if (isSuccessStatus(result.status) && !result.sessions.length && result.offset > 0) {
         return refreshLocalSessions(silent, Math.max(0, result.offset - result.limit));
       }
       setLocalSessions(result);
@@ -1343,170 +1211,78 @@ export function App() {
     return result;
   };
 
-  const importLocalSession = async () => {
-    let selected: string | string[] | null;
-    try {
-      selected = await open({
-        title: t("导入 Codex 会话"),
-        multiple: false,
-        directory: false,
-        filters: [{ name: t("会话文件"), extensions: ["jsonl", "json", "txt"] }],
-      });
-    } catch (error) {
-      showNotice(t("会话导入"), tf("打开选择器失败：{0}", [stringifyError(error)]), "failed");
-      return;
-    }
-    const path = Array.isArray(selected) ? selected[0] : selected;
-    if (!path) return;
-    const result = await run(() => call<SessionImportResult>("import_local_session", { path }));
-    if (!result) return;
-    showResultNotice(t("会话导入"), result);
-    if (isSuccessStatus(result.status)) await refreshLocalSessions(true, 0);
-  };
+  const listSourceGroupSessions = (request: ListSourceGroupSessionsRequest) =>
+    run(() => call<LocalSessionsResult>("list_source_group_sessions", { request }));
+  // 组内与管理抽屉的读取不会更新主列表或记住的筛选。
+  const listSessionSourcePage = (offset: number, limit: number, filter: LocalSessionFilter) =>
+    call<LocalSessionsResult>("list_local_sessions", { request: { offset, limit, ...filter } });
 
-  const refreshPendingSessionShare = async (silent = true) => {
-    const result = await run(() => call<PendingSessionShareResult>("load_pending_session_share"));
-    if (result?.url) setSessionShareUrl(result.url);
-    if (result && (!silent || !isSuccessStatus(result.status))) {
-      showResultNotice(t("会话导入"), result, { silentSuccess: true });
+  const saveSessionSourceRules = async (rules: SessionSourceRule[], expectedRevision: string) => {
+    const result = await run(() => call<SaveSessionSourceRulesResult>("save_session_source_rules", { request: { rules, expectedRevision } }));
+    if (result && isSuccessStatus(result.status)) {
+      localSessionRequest.current += 1;
+      setLocalSessions(null);
+      const disabled = new Set(result.disabledPolicyGroupKeys ?? []);
+      const applySavedRules = (current: BackendSettings): BackendSettings => {
+        const saved = { ...current, sessionSourceRules: result.rules, revision: result.settingsRevision };
+        if (disabled.size) {
+          saved.sessionRetentionPolicies = (current.sessionRetentionPolicies ?? []).flatMap((policy) => {
+            if (!disabled.has(policy.groupKey)) return [policy];
+            // 后端会移除不再有匹配规则的策略，而不只是关闭它。
+            const [kind, field, value] = JSON.parse(policy.groupKey);
+            if (kind === "rule" && !result.rules.some((rule) => rule.field === field && rule.value === value)) return [];
+            const { approvedRulesDigest: _approval, ...retained } = policy;
+            return [{ ...retained, enabled: false }];
+          });
+        }
+        return saved;
+      };
+      setSettings((current) => current && { ...current, settings: applySavedRules(current.settings) });
+      setSettingsForm(applySavedRules);
+      showResultNotice(t("会话来源分组规则"), disabled.size ? {
+        ...result,
+        message: t("规则匹配条件已更改，受影响的自动清理策略已自动停用。请确认新的匹配范围后再手动启用。"),
+      } : result);
     }
     return result;
   };
 
-  const importSessionUrl = async (value = sessionShareUrl) => {
-    const url = value.trim();
-    if (!url) {
-      showNotice(t("会话导入"), t("请粘贴 Codex++ 分享链接。"), "failed");
-      return;
-    }
-    const result = await run(() => call<SessionImportResult>("import_session_url", { url }));
-    if (!result) return;
-    showResultNotice(t("会话导入"), result);
-    if (isSuccessStatus(result.status)) {
-      setSessionShareUrl("");
-      await refreshLocalSessions(true, 0);
-    }
-  };
-
-  const refreshZedRemoteProjects = async (silent = false) => {
-    const result = await run(() => call<ZedRemoteProjectsResult>("list_zed_remote_projects"));
-    if (result) {
-      setZedRemoteProjects(result);
-      if (!silent || !isSuccessStatus(result.status)) showResultNotice(t("Zed 远程项目"), result, { silentSuccess: true });
+  const saveSessionRetentionPolicy = async (policy: SessionRetentionPolicyInput, expectedRevision: string) => {
+    const result = await call<SaveSessionRetentionPolicyResult>("save_session_retention_policy", { request: { policy, expectedRevision } });
+    if (result.status === "ok" && result.settingsRevision && result.policies?.some((saved) => saved.groupKey === policy.groupKey)) {
+      const savedFields = { sessionRetentionPolicies: result.policies, revision: result.settingsRevision };
+      setSettings((current) => current && { ...current, settings: { ...current.settings, ...savedFields } });
+      setSettingsForm((current) => ({ ...current, ...savedFields }));
     }
     return result;
   };
 
-  const openZedRemoteProject = async (
-    project: ZedRemoteProject,
-    strategy: ZedOpenStrategy = settingsForm.zedRemoteOpenStrategy || "addToFocusedWorkspace",
-  ) => {
-    const result = await run(() =>
-      call<ZedRemoteOpenResult>("open_zed_remote", {
-        payload: {
-          ssh: project.ssh,
-          hostId: project.hostId,
-          path: project.path,
-          strategy,
-          remember: settingsForm.zedRemoteProjectRegistryEnabled !== false,
-        },
-      }),
-    );
-    if (result) {
-      showResultNotice(t("Zed 远程打开"), result);
-      await refreshZedRemoteProjects(true);
+  const listProjectSessions = async (cwd: string): Promise<LocalSession[]> => {
+    const result = await run(() => call<LocalSessionsResult>("list_project_sessions", { request: { cwd } }));
+    if (!result || !isSuccessStatus(result.status)) {
+      if (result) showResultNotice(t("会话管理"), result);
+      return [];
     }
+    showNotice(t("会话管理"), result.message, "ok");
+    return result.sessions;
   };
 
-  const forgetZedRemoteProject = async (project: ZedRemoteProject) => {
-    const result = await run(() => call<ZedRemoteProjectsResult>("forget_zed_remote_project", { id: project.id }));
-    if (result) {
-      setZedRemoteProjects(result);
-      showResultNotice(t("Zed 远程项目"), result);
-    }
-  };
 
   const requestDeleteLocalSession = (session: LocalSession) =>
     call<DeleteLocalSessionResult>("delete_local_session", {
       request: { sessionId: session.id, title: session.title, dbPath: session.dbPath },
     });
 
-  const confirmSessionDelete = (title: string, message: string) =>
-    new Promise<boolean>((resolve) => {
-      setConfirmDialog({
-        title,
-        message,
-        confirmText: t("确认删除"),
-        cancelText: t("取消"),
-        resolve,
-      });
-    });
-
-  const setDreamSkinDraftSelection = (
-    key: string,
-    draft: DreamSkinThemeDraft,
-  ) => {
-    setSelectedDreamSkinTheme(key);
-    setSavedDreamSkinThemeDraft(draft);
-    setDreamSkinThemeDraft(draft);
+  /** 删除后提示里的「撤销」：按删除结果里的 token 从备份恢复。 */
+  const undoDeleteLocalSessions = async (token: string) => {
+    const result = await run(() => call<DeleteLocalSessionResult>("undo_delete_local_sessions", { token }));
+    if (!result) return;
+    showNotice(t("撤销删除"), result.message, result.status === "undone" ? "ok" : "failed");
+    await refreshLocalSessions(true, localSessions?.offset ?? 0);
   };
-
-  const refreshDreamSkinLibrary = async (silent = false) => {
-    const result = await run(() => call<DreamSkinThemeLibraryResult>("list_dream_skin_themes"));
-    if (!result) return null;
-    const library: DreamSkinThemeLibrary = {
-      themes: result.themes,
-      activeDraft: result.activeDraft,
-    };
-    setDreamSkinLibrary(library);
-    const active = library.themes.find((item) => item.active) ?? library.themes[0];
-    if (active) {
-      const draft = active.builtin
-        ? { config: defaultDreamSkinTheme(), imagePath: "", builtin: true }
-        : library.activeDraft;
-      setDreamSkinDraftSelection(active.key, draft);
-    }
-    if (!silent && !isSuccessStatus(result.status)) {
-      showResultNotice(t("主题库"), result);
-    }
-    return library;
-  };
-
-  const refreshDreamSkinMarket = async (silent = false) => {
-    const result = await run(() => call<DreamSkinMarketResult>("refresh_dream_skin_market"));
-    if (result) {
-      setDreamSkinMarket(result);
-      if (!silent || !isSuccessStatus(result.status)) {
-        showResultNotice(t("主题市场"), result, { silentSuccess: true });
-      }
-    }
-    return result;
-  };
-
-  const refreshDreamSkinCommunity = async (silent = false) => {
-    const result = await run(() => call<DreamSkinCommunityResult>("refresh_dream_skin_community"));
-    if (result) {
-      setDreamSkinCommunity(result);
-      if (!silent || !isSuccessStatus(result.status)) {
-        showResultNotice(t("DreamSkin 社区"), result, { silentSuccess: true });
-      }
-    }
-    return result;
-  };
-
-  const installDreamSkinCommunityTheme = async (theme: DreamSkinCommunityTheme) => {
-    const result = await run(() => call<DreamSkinCommunityResult>(
-      "install_dream_skin_community_theme",
-      { id: theme.id },
-    ));
-    if (!result) return false;
-    setDreamSkinCommunity(result);
-    showResultNotice(t("DreamSkin 社区"), result);
-    if (!isSuccessStatus(result.status)) return false;
-    await refreshDreamSkinLibrary(true);
-    const draft = await loadDreamSkinThemeDraft(theme.themeId);
-    if (draft) setDreamSkinDraftSelection(`stored:${theme.themeId}`, draft);
-    return true;
+  const undoDeleteAction = (token: string | null | undefined): NoticeAction | undefined => {
+    const normalized = token?.trim();
+    return normalized ? { label: t("撤销"), run: () => void undoDeleteLocalSessions(normalized) } : undefined;
   };
 
   const refreshPendingDreamSkinCommunity = async () => {
@@ -1515,300 +1291,94 @@ export function App() {
     return result;
   };
 
+  /// 网页拓展一键安装链接（codexplusplus://v1/extension/install?repo=...）：
+  /// 消费待确认链接后切到拓展页、执行 prepare 校验并弹出权限确认框，绝不静默安装。
+  const refreshPendingExtensionInstall = async () => {
+    if (pendingExtensionBusyRef.current) return;
+    pendingExtensionBusyRef.current = true;
+    try {
+      const response = await extensionCommunityRequest<{
+        pending?: { repo?: string; id?: string; channel?: string; source?: string } | null;
+      }>("takePendingLink");
+      const link = response?.pending;
+      if (!link || (!link.repo && !link.id)) return;
+      void navigate("userScripts");
+      showNotice(t("拓展安装"), tf("正在准备安装 {0}，请稍候…", [link.repo || link.id || ""]), "ok");
+      const prepared = (link.channel === "curated" || link.channel === "official") && link.id
+        ? await extensionCommunityRequest<PreparedCommunityExtension>("preparePackage", { id: link.id })
+        : await extensionCommunityRequest<PreparedCommunityExtension>("prepare", { repo: link.repo });
+      setPendingExtensionPrepared(prepared);
+    } catch (error) {
+      showNotice(t("拓展安装失败"), stringifyError(error), "failed");
+    } finally {
+      pendingExtensionBusyRef.current = false;
+    }
+  };
+
+  const cancelPendingExtensionInstall = () => {
+    if (pendingExtensionPrepared) {
+      void extensionCommunityRequest("discard", { token: pendingExtensionPrepared.token }).catch(() => undefined);
+    }
+    setPendingExtensionPrepared(null);
+  };
+
+  const confirmPendingExtensionInstall = async (enable: boolean) => {
+    const target = pendingExtensionPrepared;
+    if (!target) return;
+    setPendingExtensionPrepared(null);
+    try {
+      const result = await extensionCommunityRequest<{ hooksAdded?: boolean; hooksError?: string | null }>("install", {
+        token: target.token,
+        enable,
+        replace: target.conflict !== null,
+      });
+      const parts = [enable ? t("拓展已安装并启用。") : t("拓展已安装，尚未启用，可在「本地拓展」里启用。")];
+      if (result.hooksError) parts.push(tf("Codex 钩子配置未能同步：{0}", [result.hooksError]));
+      else if (result.hooksAdded) parts.push(t("Codex 配置里新增了「Codex++ 拓展钩子」，请在 Codex 的 Hooks 设置里信任一次，新开对话生效。"));
+      showNotice(tf("已安装 {0}", [target.name]), parts.join(""), "ok");
+      await refreshSettings(true);
+    } catch (error) {
+      showNotice(t("拓展安装失败"), stringifyError(error), "failed");
+    }
+  };
+
+  /// 网页一键换肤（dreamskin:// 链接由系统交给管理器）：确认后下载安装，再按安装出的主题 id 应用。
+  /// 主题库和编辑界面已移到 Codex 里，这里只走安装 + 应用两条命令。
   const confirmPendingDreamSkinCommunity = async () => {
-    const result = await run(() => call<DreamSkinCommunityResult>("confirm_pending_dream_skin_community"));
-    if (!result) return;
-    setDreamSkinCommunity(result);
-    showResultNotice(t("DreamSkin 社区"), result);
-    if (!isSuccessStatus(result.status)) return;
-    setPendingDreamSkinCommunity("");
-    setRoute("dreamSkin");
-    await refreshDreamSkinLibrary(true);
-    if (result.installedThemeId) {
-      const draft = await loadDreamSkinThemeDraft(result.installedThemeId);
-      if (draft) {
-        setDreamSkinDraftSelection(`stored:${result.installedThemeId}`, draft);
-        await activateDreamSkinDraft(draft);
+    if (dreamSkinCommunityInstallingRef.current) return;
+    dreamSkinCommunityInstallingRef.current = true;
+    setDreamSkinCommunityInstalling(true);
+    try {
+      const result = await run(() => call<DreamSkinCommunityResult>("confirm_pending_dream_skin_community"));
+      if (!result) return;
+      showResultNotice(t("DreamSkin 社区"), result);
+      if (!isSuccessStatus(result.status)) return;
+      setPendingDreamSkinCommunity("");
+      setRoute("enhance");
+      const themeId = result.installedThemeId?.trim();
+      if (themeId) {
+        const activation = await run(() => call<DreamSkinInstalledThemeActivationResult>(
+          "activate_installed_dream_skin_theme",
+          { id: themeId },
+        ));
+        if (activation) {
+          showResultNotice(t("主题库"), activation);
+          if (isSuccessStatus(activation.status) && activation.savedForNextLaunch) setDreamSkinRestartPending(true);
+        }
       }
+      await refreshSettings(true);
+    } finally {
+      dreamSkinCommunityInstallingRef.current = false;
+      setDreamSkinCommunityInstalling(false);
     }
   };
 
   const dismissPendingDreamSkinCommunity = async () => {
+    if (dreamSkinCommunityInstallingRef.current) return;
     const result = await run(() => call<PendingDreamSkinCommunityResult>("dismiss_pending_dream_skin_community"));
     if (!result) return;
     if (isSuccessStatus(result.status)) setPendingDreamSkinCommunity("");
     else showResultNotice(t("DreamSkin 社区"), result);
-  };
-
-  const importDreamSkinThemePackage = async () => {
-    let selected: string | string[] | null;
-    try {
-      selected = await open({
-        title: t("导入 DreamSkin 主题包"),
-        multiple: false,
-        directory: false,
-        filters: [{ name: "DreamSkin ZIP", extensions: ["zip"] }],
-      });
-    } catch (error) {
-      showNotice(t("主题库"), tf("打开选择器失败：{0}", [stringifyError(error)]), "failed");
-      return;
-    }
-    const path = Array.isArray(selected) ? selected[0] : selected;
-    if (!path) return;
-    const previousIds = new Set(dreamSkinLibrary?.themes.map((item) => item.id) ?? []);
-    const result = await run(() => call<DreamSkinThemeLibraryResult>(
-      "import_dream_skin_theme_package",
-      { path },
-    ));
-    if (!result) return;
-    showResultNotice(t("主题库"), result);
-    if (!isSuccessStatus(result.status)) return;
-    const library = { themes: result.themes, activeDraft: result.activeDraft };
-    setDreamSkinLibrary(library);
-    const imported = result.themes.find((item) => item.kind === "stored" && !previousIds.has(item.id));
-    if (imported) {
-      const draft = await loadDreamSkinThemeDraft(imported.id);
-      if (draft) setDreamSkinDraftSelection(imported.key, draft);
-    }
-    await refreshDreamSkinCommunity(true);
-  };
-
-  const installDreamSkinMarketTheme = async (theme: DreamSkinMarketTheme) => {
-    const result = await run(() => call<DreamSkinMarketResult>("install_dream_skin_market_theme", { id: theme.id }));
-    if (!result) return false;
-    setDreamSkinMarket(result);
-    showResultNotice(t("主题市场"), result);
-    if (!isSuccessStatus(result.status)) return false;
-    await refreshDreamSkinLibrary(true);
-    const draft = await loadDreamSkinThemeDraft(theme.id);
-    if (draft) setDreamSkinDraftSelection(`stored:${theme.id}`, draft);
-    return true;
-  };
-
-  const runAfterDreamSkinDraftGuard = (action: () => void) => {
-    if (!dreamSkinDraftDirty) {
-      action();
-      return;
-    }
-    dreamSkinPendingActionRef.current = action;
-    setDreamSkinUnsavedDialog(true);
-  };
-
-  const loadDreamSkinThemeDraft = async (id: string) => {
-    const result = await run(() => call<DreamSkinThemeDraftResult>("load_dream_skin_theme", { id }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return null;
-    }
-    return {
-      config: result.config,
-      imagePath: result.imagePath,
-      builtin: result.builtin,
-    } satisfies DreamSkinThemeDraft;
-  };
-
-  const selectDreamSkinTheme = (item: DreamSkinThemeSummary) => {
-    if (item.key === selectedDreamSkinTheme) return;
-    runAfterDreamSkinDraftGuard(() => {
-      void (async () => {
-        if (item.builtin) {
-          setDreamSkinDraftSelection(item.key, {
-            config: defaultDreamSkinTheme(),
-            imagePath: "",
-            builtin: true,
-          });
-          return;
-        }
-        if (item.active && dreamSkinLibrary) {
-          setDreamSkinDraftSelection(item.key, dreamSkinLibrary.activeDraft);
-          return;
-        }
-        const draft = await loadDreamSkinThemeDraft(item.id);
-        if (draft) setDreamSkinDraftSelection(item.key, draft);
-      })();
-    });
-  };
-
-  const saveDreamSkinThemeDraft = async (): Promise<DreamSkinThemeDraft | null> => {
-    if (!dreamSkinThemeDraft) return null;
-    const selected = dreamSkinLibrary?.themes.find((item) => item.key === selectedDreamSkinTheme);
-    const saveAsNew = dreamSkinThemeDraft.builtin || selected?.kind === "activeUnsaved";
-    const draft: DreamSkinThemeDraft = saveAsNew
-      ? {
-          ...dreamSkinThemeDraft,
-          config: {
-            ...dreamSkinThemeDraft.config,
-            id: dreamSkinThemeDraft.builtin
-              ? `theme-${Date.now()}`
-              : dreamSkinThemeDraft.config.id,
-            name: dreamSkinThemeDraft.config.name === "Dream Skin"
-              ? t("Dream Skin 副本")
-              : dreamSkinThemeDraft.config.name,
-          },
-          builtin: false,
-        }
-      : dreamSkinThemeDraft;
-    const result = await run(() => call<DreamSkinThemeLibraryResult>("save_dream_skin_theme", { draft }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return null;
-    }
-    const stored = await loadDreamSkinThemeDraft(draft.config.id);
-    if (!stored) return null;
-    setDreamSkinLibrary({ themes: result.themes, activeDraft: result.activeDraft });
-    setDreamSkinDraftSelection(`stored:${draft.config.id}`, stored);
-    return stored;
-  };
-
-  const createDreamSkinTheme = async () => {
-    let selected: unknown;
-    try {
-      selected = await open({
-        directory: false,
-        multiple: false,
-        title: t("选择皮肤图片"),
-        filters: [{
-          name: t("图片"),
-          extensions: isWindowsPlatform
-            ? ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
-            : ["png", "jpg", "jpeg", "heic", "tif", "tiff", "webp"],
-        }],
-      });
-    } catch (error) {
-      showNotice(t("主题库"), tf("打开选择器失败：{0}", [stringifyError(error)]), "failed");
-      return;
-    }
-    if (typeof selected !== "string" || !selected.trim()) return;
-    const result = await run(() => call<DreamSkinThemeDraftResult>("create_dream_skin_theme", { path: selected.trim() }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return;
-    }
-    const draft: DreamSkinThemeDraft = {
-      config: result.config,
-      imagePath: result.imagePath,
-      builtin: result.builtin,
-    };
-    await refreshDreamSkinLibrary(true);
-    setDreamSkinDraftSelection(`stored:${draft.config.id}`, draft);
-  };
-
-  const chooseDreamSkinDraftImage = async () => {
-    let selected: unknown;
-    try {
-      selected = await open({
-        directory: false,
-        multiple: false,
-        title: t("选择皮肤图片"),
-        filters: [{
-          name: t("图片"),
-          extensions: isWindowsPlatform
-            ? ["png", "jpg", "jpeg", "webp", "gif", "bmp"]
-            : ["png", "jpg", "jpeg", "heic", "tif", "tiff", "webp"],
-        }],
-      });
-    } catch (error) {
-      showNotice(t("主题库"), tf("打开选择器失败：{0}", [stringifyError(error)]), "failed");
-      return;
-    }
-    if (typeof selected === "string" && selected.trim()) {
-      setDreamSkinThemeDraft((current) => current ? { ...current, imagePath: selected.trim() } : current);
-    }
-  };
-
-  const activateDreamSkinDraft = async (initialDraft: DreamSkinThemeDraft) => {
-    const currentTheme = pendingDreamSkinRestart
-      ? {
-          key: pendingDreamSkinRestart.currentThemeKey,
-          name: pendingDreamSkinRestart.currentThemeName,
-        }
-      : dreamSkinLibrary?.themes.find((item) => item.active) ?? null;
-    let draft = initialDraft;
-    if (draft.builtin && dreamSkinDraftDirty) {
-      const stored = await saveDreamSkinThemeDraft();
-      if (!stored) return false;
-      draft = stored;
-    }
-    const saved = await persistDreamSkinSettings({
-      ...settingsForm,
-      codexAppDreamSkinEnabled: true,
-      codexAppDreamSkinPaused: false,
-    });
-    if (!saved) return false;
-    const ports = dreamSkinRequest().request;
-    const result = await run(() => call<DreamSkinThemeActivationResult>("activate_dream_skin_theme", {
-      request: {
-        draft,
-        debugPort: ports.debugPort,
-        helperPort: ports.helperPort,
-      },
-    }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return false;
-    }
-    setDreamSkinLibrary(result.library);
-    setDreamSkinStatus({ ...result.runtime, status: result.status, message: result.message });
-    const active = result.library.themes.find((item) => item.active);
-    if (active) setDreamSkinDraftSelection(active.key, result.library.activeDraft);
-    await refreshSettings(true);
-    if (result.savedForNextLaunch) {
-      setPendingDreamSkinRestart({
-        currentThemeKey: currentTheme?.key ?? null,
-        currentThemeName: currentTheme?.name ?? t("当前皮肤"),
-        pendingThemeKey: active?.key ?? selectedDreamSkinTheme,
-        pendingThemeName: active?.name ?? draft.config.name,
-      });
-      showNotice(t("主题库"), t("主题已保存并设为待应用，不会自动重启 Codex。"), "not_checked");
-    } else {
-      setPendingDreamSkinRestart(null);
-    }
-    return true;
-  };
-
-  const activateDreamSkinTheme = async () => {
-    if (!dreamSkinThemeDraft) return;
-    await activateDreamSkinDraft(dreamSkinThemeDraft);
-  };
-
-  const renameDreamSkinTheme = async (item: DreamSkinThemeSummary) => {
-    const name = window.prompt(t("输入新的主题名称"), item.name)?.trim();
-    if (!name || name === item.name) return;
-    const result = await run(() => call<DreamSkinThemeLibraryResult>("rename_dream_skin_theme", { id: item.id, name }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return;
-    }
-    setDreamSkinLibrary({ themes: result.themes, activeDraft: result.activeDraft });
-    if (selectedDreamSkinTheme === item.key) {
-      setDreamSkinThemeDraft((current) => current
-        ? { ...current, config: { ...current.config, name } }
-        : current);
-      setSavedDreamSkinThemeDraft((current) => current
-        ? { ...current, config: { ...current.config, name } }
-        : current);
-    }
-  };
-
-  const deleteDreamSkinTheme = async (item: DreamSkinThemeSummary) => {
-    const confirmed = await confirmSessionDelete(
-      t("删除主题"),
-      tf("删除主题“{0}”？此操作无法撤销。", [item.name]),
-    );
-    if (!confirmed) return;
-    const result = await run(() => call<DreamSkinThemeLibraryResult>("delete_dream_skin_theme", { id: item.id }));
-    if (!result || !isSuccessStatus(result.status)) {
-      if (result) showResultNotice(t("主题库"), result);
-      return;
-    }
-    setDreamSkinLibrary({ themes: result.themes, activeDraft: result.activeDraft });
-    const active = result.themes.find((candidate) => candidate.active) ?? result.themes[0];
-    if (active) {
-      const draft = active.builtin
-        ? { config: defaultDreamSkinTheme(), imagePath: "", builtin: true }
-        : result.activeDraft;
-      setDreamSkinDraftSelection(active.key, draft);
-    }
   };
 
   const selectSessionIndexCleanupCandidates = (candidates: SessionIndexCleanupCandidate[]) =>
@@ -1821,53 +1391,66 @@ export function App() {
 
   const deleteLocalSession = async (session: LocalSession) => {
     const title = session.title || session.id;
-    const confirmed = await confirmSessionDelete(t("删除会话"), tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [title]));
-    if (!confirmed) return;
+    const confirmed = await appConfirm(tf("删除会话“{0}”？此操作会删除本地数据库记录和 rollout 文件，并创建备份。", [title]), {
+      title: t("删除会话"),
+      confirmText: t("删除"),
+      danger: true,
+    });
+    if (!confirmed) return false;
     const result = await run(() => requestDeleteLocalSession(session));
+    const deleted = !!result && sessionDeleteSucceeded(result.status);
     if (result) {
-      showResultNotice(t("会话删除"), result);
-      await refreshLocalSessions(true, localSessions?.offset ?? 0);
+      const refreshed = await refreshLocalSessions(true, localSessions?.offset ?? 0);
+      const error = refreshed && !isSuccessStatus(refreshed.status) ? refreshed.message : "";
+      showNotice(t("会话删除"), error ? `${result.message}\n${error}` : result.message, deleted && !error ? "ok" : "failed", undoDeleteAction(result.undo_token));
     }
+    return deleted;
   };
 
   const deleteLocalSessions = async (sessions: LocalSession[]) => {
     const uniqueSessions = Array.from(new Map(sessions.map((session) => [session.id, session])).values());
     if (!uniqueSessions.length) {
       showNotice(t("批量删除会话"), t("请先选择要删除的会话。"), "failed");
-      return;
+      return false;
     }
     const preview = uniqueSessions
       .slice(0, 6)
       .map((session) => `- ${truncateSessionDeletePreview(session.title || session.id)}`)
       .join("\n");
     const extraCount = uniqueSessions.length > 6 ? tf("\n...以及另外 {0} 个会话", [uniqueSessions.length - 6]) : "";
-    const confirmed = await confirmSessionDelete(
-      t("批量删除会话"),
+    const confirmed = await appConfirm(
       tf("删除选中的 {0} 个会话？此操作会删除本地数据库记录和 rollout 文件，并为每个会话创建备份。\n\n{1}{2}", [uniqueSessions.length, preview, extraCount]),
+      { title: t("批量删除会话"), confirmText: t("删除"), danger: true },
     );
-    if (!confirmed) return;
-
-    let succeeded = 0;
-    const failed: string[] = [];
-    for (const session of uniqueSessions) {
-      const result = await run(() => requestDeleteLocalSession(session));
-      if (result && isSuccessStatus(result.status)) {
-        succeeded += 1;
-      } else {
-        failed.push(session.title || session.id);
-      }
+    if (!confirmed) return false;
+    // 一次调用在后台逐个删除，不会每删一个就往返一次、卡住窗口；所有备份合成一个撤销 token。
+    const result = await run(() => call<DeleteLocalSessionsResult>("delete_local_sessions", {
+      request: { sessions: uniqueSessions.map((session) => ({ sessionId: session.id, title: session.title, dbPath: session.dbPath })) },
+    }));
+    const refreshed = await refreshLocalSessions(true, localSessions?.offset ?? 0);
+    if (result) {
+      const error = refreshed && !isSuccessStatus(refreshed.status) ? refreshed.message : "";
+      showNotice(t("批量删除会话"), error ? `${result.message}\n${error}` : result.message, error ? "failed" : result.status, undoDeleteAction(result.undoToken));
     }
+    return true;
+  };
 
-    if (failed.length) {
-      showNotice(
-        t("批量删除会话"),
-        tf("已删除 {0} 个，失败 {1} 个：{2}", [succeeded, failed.length, failed.slice(0, 3).map(truncateSessionDeletePreview).join(t("、"))]),
-        succeeded ? "ok" : "failed",
-      );
-    } else {
-      showNotice(t("批量删除会话"), tf("已删除 {0} 个会话。", [succeeded]), "ok");
-    }
+  const archiveLocalSessions = async (sessions: LocalSession[], archived = true) => {
+    const uniqueSessions = Array.from(new Map(sessions.map((session) => [session.id, session])).values());
+    if (!uniqueSessions.length) return false;
+    const confirmed = await appConfirm(
+      archived
+        ? tf("归档选中的 {0} 个会话？只改本地归档状态，不删除对话文件，之后可以取消归档。", [uniqueSessions.length])
+        : tf("取消归档选中的 {0} 个会话？它们会回到未归档列表。", [uniqueSessions.length]),
+      { title: archived ? t("归档会话") : t("取消归档会话"), confirmText: archived ? t("归档") : t("取消归档") },
+    );
+    if (!confirmed) return false;
+    const result = await run(() => call<CommandResult<{ succeeded: number; failed: number }>>("archive_local_sessions", {
+      request: { sessions: uniqueSessions, archived },
+    }));
+    if (result) showNotice(archived ? t("归档会话") : t("取消归档会话"), result.message, result.status);
     await refreshLocalSessions(true, localSessions?.offset ?? 0);
+    return true;
   };
 
   const refreshLiveContextEntries = async (silent = false) => {
@@ -1904,11 +1487,23 @@ export function App() {
     }
   };
 
-  const refreshDiagnostics = async (silent = false) => {
-    const result = await run(() => call<DiagnosticsResult>("copy_diagnostics"));
+  const revealDiagnosticLog = async () => {
+    const result = await run(() => call<CommandResult<unknown>>("reveal_log_file", { kind: "diagnostic" }));
     if (result) {
+      showResultNotice(t("显示诊断日志文件"), result, { silentSuccess: true });
+    }
+  };
+
+  const diagnosticsRequest = useRef(0);
+  const refreshDiagnostics = async (mode: "silent" | "normal" | "windowsCrashes" | "layout" = "normal") => {
+    const request = ++diagnosticsRequest.current;
+    const result = await run(() => call<DiagnosticsResult>("copy_diagnostics", {
+      includeWindowsCrashes: mode === "windowsCrashes",
+      includeLayout: mode === "layout",
+    }));
+    if (result && request === diagnosticsRequest.current) {
       setDiagnostics(result);
-      if (!silent) showResultNotice(t("诊断已生成"), result, { silentSuccess: true });
+      if (mode !== "silent") showResultNotice(t("诊断已生成"), result, { silentSuccess: true });
     }
   };
 
@@ -1920,113 +1515,362 @@ export function App() {
     }
   };
 
-  const navigate = async (next: Route, skipDreamSkinDraftGuard = false) => {
-    if (!skipDreamSkinDraftGuard && route === "dreamSkin" && next !== "dreamSkin" && dreamSkinDraftDirty) {
-      runAfterDreamSkinDraftGuard(() => void navigate(next, true));
+  /**
+   * 读取自动接管状态。总开关关闭时不探测：守护线程本来就不工作，
+   * 读到的只会是「未运行」，徒增一次 IPC。
+   * `enabled` 由刚保存开关的调用方传入：那时闭包里的 settings 还是旧值（关），
+   * 照旧值判断会把刚打开的状态清空，状态行一直显示「未运行」。
+   */
+  const refreshAutoTakeover = async (silent = false, enabled = settings?.settings.codexAppAutoTakeover) => {
+    if (enabled === false) {
+      setAutoTakeoverState(null);
       return;
     }
-    setRoute(next);
-    if (next === "overview") await refreshOverview(true);
-    if (next === "relay") {
-      await refreshSettings(true);
-      await refreshWeixinStatus(true);
-      await refreshRelay(true);
-      await refreshRelayFiles(true);
-      await refreshEnvConflicts(true);
-      await refreshCcsProviders(true);
-    }
-    if (next === "relayEnvironment") await refreshRelayEnvironment(true);
-    if (next === "sessions") {
-      await refreshSettings(true);
-      await refreshLocalSessions(true);
-      await refreshProviderSyncTargets(true);
-    }
-    if (next === "zedRemote") {
-      await refreshSettings(true);
-      await refreshZedRemoteProjects(true);
-    }
-    if (next === "context") {
-      await refreshSettings(true);
-      await refreshRelayFiles(true);
-      await refreshLiveContextEntries(true);
-    }
-    if (next === "weixin") {
-      await refreshSettings(true);
-      await refreshWeixinStatus(true);
-      await refreshLocalSessions(true);
-    }
-    if (next === "dreamSkin") {
-      await refreshSettings(true);
-      await refreshOverview(true);
-      await refreshDreamSkinStatus(true);
-      await refreshDreamSkinLibrary(true);
-      await refreshDreamSkinMarket(true);
-      await refreshDreamSkinCommunity(true);
-    }
-    if (next === "settings") await refreshSettings(true);
-    if (next === "userScripts") {
-      await refreshSettings(true);
-      await refreshScriptMarket(true);
-      await refreshUserScriptInventory();
-    }
-    if (next === "about") {
-      await refreshOverview(true);
-      await refreshLogs(true);
-      await refreshDiagnostics(true);
-    }
-    if (next === "maintenance") {
-      await refreshOverview(true);
-      await refreshWatcher(true);
+    const result = await run(() => call<AutoTakeoverResult>("load_auto_takeover_state"));
+    if (result) {
+      setAutoTakeoverState(result);
+      if (!silent) showResultNotice(t("自动接管状态"), result, { silentSuccess: true });
     }
   };
 
+  /** 开关必须走既有设置保存链路，才能在设置文件里持久化并被守护线程读到。 */
+  const setAutoTakeover = async (enabled: boolean) => {
+    if (!settings) return;
+    const saved = await saveSettingsValue({ ...settings.settings, codexAppAutoTakeover: enabled }, false);
+    if (!saved) return;
+    setSettings((current) => (current ? { ...current, settings: saved } : current));
+    if (enabled) {
+      await refreshAutoTakeover(true, true);
+    } else {
+      setAutoTakeoverState(null);
+    }
+  };
+
+  const runAutoTakeoverCommand = async (command: string) => {
+    const result = await run(() => call<AutoTakeoverResult>(command));
+    if (result) {
+      setAutoTakeoverState(result);
+      showResultNotice(t("自动接管"), result, { silentSuccess: false });
+    }
+  };
+
+  // 首页和设置页都显示接管状态：开着时轮询，接管、跳过、出错都能马上看到（原先只在进页面时读一次）。
+  // 首页的「Codex++ 没开机自启」提示要用到 watcher，进首页时顺带读一次。
+  const autoTakeoverOn = Boolean(settings?.settings.codexAppAutoTakeover);
+  const autoTakeoverVisible = route === "home" || route === "agentSettings";
+  const autoTakeoverPolling = autoTakeoverVisible && autoTakeoverOn;
+  // 关掉开关或离开页面后，还在路上的那一轮结果不再写回（关开关时状态已清空）。
+  const autoTakeoverPollingRef = useRef(autoTakeoverPolling);
+  autoTakeoverPollingRef.current = autoTakeoverPolling;
+  // 状态没变时沿用旧对象，免得每 3 秒整个 App 重渲染；窗口不可见时暂停。
+  usePolling(async () => {
+    const result = await invoke<AutoTakeoverResult>("load_auto_takeover_state");
+    if (autoTakeoverPollingRef.current) setAutoTakeoverState((previous) => keepIfSame(previous, result));
+  }, 3000, { enabled: autoTakeoverPolling });
+  useEffect(() => {
+    if (route !== "home" || !autoTakeoverOn) return;
+    let cancelled = false;
+    void invoke<WatcherResult>("load_watcher_state").then((result) => { if (!cancelled) setWatcher(result); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [autoTakeoverOn, route]);
+
+  /** `fromSwitch`：switchTool 切完 Agent 后落页时传；那时闭包里的 activeTool 还是旧的，不能再按它判断归属。 */
+  const navigate = async (target: RouteTarget, { fromSwitch = false }: { fromSwitch?: boolean } = {}) => {
+    // 旧 id 在这里换成现在的页面：关于 → 设置并滚到版本与更新；旧版代理设置 → 「连接与供应商」并展开「高级」。
+    if (target === "about") setSettingsFocus("app-settings-update");
+    setRelayAdvancedOpen(target === "relayEnvironment");
+    // 旧的「概览」（托盘、拓展深链还可能传进来）去掉了：回到当前 Agent 上次停的页面或落脚页。
+    // 旧的「共享供应商」页也去掉了：供应商统一在各 Agent 自己的供应商页管理，旧深链按当前 Agent 导向对应页。
+    if (target === "gatewayProviders") {
+      if (activeTool === "claude-desktop") {
+        setRoute("claudeDesktopProviders");
+        await loadRouteData("claudeDesktopProviders");
+      } else if (activeTool === "claude") {
+        setRoute("claudeProviders");
+        await loadRouteData("claudeProviders");
+      } else {
+        await switchTool("codex", "relay");
+      }
+      return;
+    }
+    const next = target === "overview" ? agentEntryRoute(activeTool) : resolveRouteAlias<Route>(target);
+    // 万物皆拓展按 Agent 拆开了：从首页、引导、Codex 插件页跳过去时切到它所属的 Agent，侧栏和页签才对得上。
+    const extensionsOwner = next === "userScripts" ? "codex" : next === "claudeExtensions" ? "claude-desktop" : null;
+    if (extensionsOwner && !fromSwitch && activeTool !== extensionsOwner) {
+      await switchTool(extensionsOwner, next);
+      return;
+    }
+    setRoute(next);
+    await loadRouteData(next);
+  };
+
+  /** 进页面时读它要的数据：互不依赖的一起发出，页面用不到的不读。 */
+  const loadRouteData = async (next: Route) => {
+    const loads: Promise<unknown>[] = [];
+    const needsSettings: Route[] = ["relay", "multiLaunch", "sessions", "context", "weixin", "settings", "agentSettings", "enhance", "userScripts", "claudeExtensions", "pluginMarket", "gateway", "gatewaySettings"];
+    if (needsSettings.includes(next)) loads.push(refreshSettings(true));
+    // 回到会话页时停在原来那一页。
+    const sessionsOffset = localSessionsRef.current?.offset ?? 0;
+    switch (next) {
+      case "gateway":
+      case "gatewaySettings":
+      case "settings":
+        loads.push(refreshOverview(true));
+        break;
+      case "relay":
+        // 「连接与供应商」页底部的「高级」里有环境检测。
+        loads.push(refreshRelayFiles(true), refreshEnvConflicts(true), refreshCcsProviders(true), refreshRelayEnvironment(true));
+        break;
+      case "multiLaunch":
+        loads.push(refreshRelayFiles(true), refreshMultiLaunchInstances(true));
+        break;
+      case "sessions":
+        loads.push(refreshLocalSessions(true, sessionsOffset), refreshProviderSyncTargets(true), refreshSessionIndexRepairReport());
+        break;
+      case "context":
+        loads.push(refreshRelayFiles(true), refreshLiveContextEntries(true));
+        break;
+      case "pluginMarket":
+        // 「本机配置」页签列 config.toml 里的插件条目。
+        loads.push(refreshLiveContextEntries(true));
+        break;
+      case "weixin":
+        // 微信页从最近的会话里挑，读第一页。
+        loads.push(refreshWeixinStatus(true), refreshLocalSessions(true));
+        break;
+      case "userScripts":
+      case "claudeExtensions":
+        loads.push(refreshScriptMarket(true), refreshUserScriptInventory());
+        break;
+      case "agentSettings":
+        loads.push(refreshOverview(true), refreshWatcher(true), refreshAutoTakeover(true));
+        break;
+      default:
+        break;
+    }
+    await Promise.all(loads);
+  };
+  // 用量统计里点一行：切到「请求」页签并按它（Agent / 供应商 / 模型）筛选。
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  useEffect(() => onOpenRequestLog((focus) => {
+    setRequestLogAgentFilter(focus.agent ?? "all");
+    setRequestLogFocus(focus);
+    void navigateRef.current("requestLog");
+  }), []);
+
+  const [focusSearch, setFocusSearch] = useState(false);
   const consumePendingManagerNavigation = async (): Promise<boolean> => {
     try {
       const navigation = await invoke<ManagerNavigationIntent | null>("consume_pending_manager_navigation");
       if (!navigation) return false;
-      if (navigation.page === "settings") {
-        setPendingSettingsSection(navigation.section ?? null);
-        setRoute("settings");
-        await refreshSettings(true);
-        return true;
+      const destination = managerNavigationDestination(navigation);
+      if (destination.publishId) setPublishExtensionId(destination.publishId);
+      if (destination.route === "gateway") setFocusSearch(true);
+      if (destination.route === "enhance" || destination.route === "pluginMarket" || destination.route === "weixin" || destination.route === "sessions") {
+        setActiveTool("codex");
       }
+      if (destination.route === "sessions") {
+        setSessionTab("codex");
+        setRecoveryRefreshRequest(current => current + 1);
+      }
+      // 和侧栏点进去走同一条路：会话页的列表等数据也会读。
+      await navigate(destination.route);
+      return true;
     } catch (error) {
       logDiagnostic("manager.navigation_failed", { error: stringifyError(error) });
     }
     return false;
   };
 
-  const launch = async () => {
-    const result = await launchCommand("launch_codex_plus");
-    if (!result) return;
-    if (!isSuccessStatus(result.status)) {
-      showNotice(t("启动任务"), result.message, result.status);
+  const consumeNavigationRef = useRef(consumePendingManagerNavigation);
+  consumeNavigationRef.current = consumePendingManagerNavigation;
+
+  const launchMultiInstance = async (profile: RelayProfile) => {
+    if (multiLaunchPending) return;
+    setMultiLaunchPending(profile.id);
+    try {
+      const result = await run(() => call<MultiLaunchResult>("launch_codex_multi_instance", {
+        request: { profileId: profile.id },
+      }));
+      if (!result) return;
+      if (result.alreadyRunning) {
+        showNotice(t("Codex多开"), result.message, result.status);
+        await refreshMultiLaunchInstances(true);
+        return;
+      }
+      // 父进程只知道「worker 已拉起」，真正起来没有要等它就绪（最长 90 秒），
+      // 所以这里不直接报成功，改为轮询到有结论再给提示。
+      await refreshMultiLaunchInstances(true);
+      const outcome = await pollMultiLaunchOutcome(profile.id);
+      if (outcome === "ready") {
+        showNotice(t("Codex多开"), t("Codex 多开实例已就绪。"), "ok");
+      } else if (outcome === "failed") {
+        showNotice(t("Codex多开"), t("Codex 实例启动失败，请查看实例列表中的原因。"), "failed");
+      } else {
+        showNotice(t("Codex多开"), result.message, result.status);
+      }
+      await refreshMultiLaunchInstances(true);
+    } finally {
+      setMultiLaunchPending(null);
+    }
+  };
+
+  /**
+   * 等待某个多开实例给出结论（就绪 / 失败），最长约 2 分钟。
+   *
+   * worker 是独立进程且 stdout 被丢弃，父进程只能靠 `launch-result.json` 判断成败；
+   * 没有这个轮询的话，Windows 上「点了没窗口」会一直没有任何反馈。
+   */
+  const pollMultiLaunchOutcome = async (instanceId: string): Promise<"ready" | "failed" | "pending"> => {
+    const deadline = Date.now() + MULTI_LAUNCH_POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, MULTI_LAUNCH_POLL_INTERVAL_MS));
+      const result = await refreshMultiLaunchInstances(true);
+      const instance = result?.instances?.find((item) => item.instanceId === instanceId);
+      if (!instance) continue;
+      if (multiLaunchInstanceRunning(instance)) return "ready";
+      if (multiLaunchInstanceFailure(instance)) return "failed";
+    }
+    return "pending";
+  };
+
+  const refreshMultiLaunchInstances = async (silent = true) => {
+    if (multiLaunchInstancesRequestRef.current) return null;
+    multiLaunchInstancesRequestRef.current = true;
+    if (!silent) setMultiLaunchInstancesLoading(true);
+    try {
+      const result = await run(() => call<MultiLaunchInstancesResult>("list_codex_multi_instances"));
+      if (result) {
+        // 失败实例必须留在列表里：多开在 Windows 上起不来时，
+        // 界面要给出「启动失败 + 原因」，只留运行中的会让它彻底消失。
+        const instances = Array.isArray(result.instances)
+          ? result.instances.filter(multiLaunchInstanceVisible)
+          : [];
+        // 每 3 秒轮询一次：列表没变时沿用旧数组，免得整个 App 重渲染。
+        setMultiLaunchInstances((previous) => keepIfSame(previous, instances));
+        if (!silent && !isSuccessStatus(result.status)) showNotice(t("当前运行实例"), result.message, result.status);
+      }
+      return result;
+    } finally {
+      multiLaunchInstancesRequestRef.current = false;
+      if (!silent) setMultiLaunchInstancesLoading(false);
+    }
+  };
+
+  const restartMultiLaunchInstance = async (instance: MultiLaunchInstance) => {
+    // #3025: the main process is not a multi-instance. The backend rejects instanceId "main".
+    if (multiLaunchInstanceIsMain(instance)) {
+      showNotice(t("重启 Codex 实例"), t("主 Codex 请使用顶部的「重启 Codex」。"), "failed");
       return;
     }
-    showNotice(t("启动任务"), t("正在等待 Codex 启动结果…"), "accepted");
-    const completion = await waitForLaunchCompletion(result.launchStartedAtMs);
-    showLaunchCompletionNotice(t("启动任务"), completion);
+    if (multiLaunchActionPending) return;
+    setMultiLaunchActionPending(instance.instanceId);
+    try {
+      const result = await run(() => call<MultiLaunchResult>("restart_codex_multi_instance", {
+        request: { instanceId: instance.instanceId },
+      }));
+      if (result) showNotice(t("重启 Codex 实例"), result.message, result.status);
+      await refreshMultiLaunchInstances(true);
+    } finally {
+      setMultiLaunchActionPending(null);
+    }
+  };
+
+  const stopMultiLaunchInstance = async (instance: MultiLaunchInstance) => {
+    if (multiLaunchInstanceIsMain(instance)) {
+      showNotice(t("结束 Codex 实例"), t("主 Codex 请使用侧栏的「停止 Codex」。"), "failed");
+      return;
+    }
+    if (multiLaunchActionPending) return;
+    const name = formatMultiLaunchInstanceLabel(instance, { main: t("主 Codex"), fallback: t("Codex 实例") });
+    if (!(await appConfirm(tf("确定结束“{0}”吗？", [name]), { title: t("结束实例"), confirmText: t("结束"), danger: true }))) return;
+    setMultiLaunchActionPending(instance.instanceId);
+    try {
+      const result = await run(() => call<CommandResult<{ instanceId?: string }>>("stop_codex_multi_instance", {
+        request: { instanceId: instance.instanceId },
+      }));
+      if (result) showNotice(t("结束 Codex 实例"), result.message, result.status);
+      await refreshMultiLaunchInstances(true);
+    } finally {
+      setMultiLaunchActionPending(null);
+    }
+  };
+
+  /** 启动 Codex；返回是否确认启动成功（托盘面板据此决定要不要把主窗口叫出来看提示）。 */
+  const launch = async (): Promise<boolean> => {
+    if (launchPendingRef.current) return false;
+    launchPendingRef.current = true;
+    setLaunchPending(true);
+    try {
+      const result = await launchCommand("launch_codex_plus");
+      if (!result) return false;
+      if (!isSuccessStatus(result.status)) {
+        showNotice(t("启动任务"), result.message, result.status);
+        return false;
+      }
+      showNotice(t("启动任务"), t("正在等待 Codex 启动结果…"), "accepted");
+      const completion = await waitForLaunchCompletion(result.launchStartedAtMs);
+      showLaunchCompletionNotice(t("启动任务"), completion, result.launchStartedAtMs);
+      return Boolean(
+        completion
+        && resolveLaunchStatus(completion.latest_launch, result.launchStartedAtMs ?? 0) === "success",
+      );
+    } finally {
+      launchPendingRef.current = false;
+      setLaunchPending(false);
+    }
   };
 
   const restart = async (syncActiveRelay = false) => {
-    const result = await launchCommand("restart_codex_plus", syncActiveRelay);
-    if (!result) return false;
-    if (!isSuccessStatus(result.status)) {
-      showNotice(t("重启 Codex++"), result.message, result.status);
-      return false;
+    if (launchPendingRef.current) return false;
+    launchPendingRef.current = true;
+    setLaunchPending(true);
+    try {
+      const result = await launchCommand("restart_codex_plus", syncActiveRelay);
+      if (!result) return false;
+      if (!isSuccessStatus(result.status)) {
+        showNotice(t("重启 Codex"), result.message, result.status);
+        return false;
+      }
+      showNotice(
+        t("重启 Codex"),
+        result.nativeBrowserRestoreFailed
+          ? t("原生浏览器文件恢复失败，仍会继续启动。")
+          : t("正在等待 Codex 重新启动…"),
+        result.nativeBrowserRestoreFailed ? "failed" : "accepted",
+      );
+      const completion = await waitForLaunchCompletion(result.launchStartedAtMs);
+      showLaunchCompletionNotice(t("重启 Codex"), completion, result.launchStartedAtMs);
+      const succeeded = Boolean(
+        completion
+        && resolveLaunchStatus(completion.latest_launch, result.launchStartedAtMs ?? 0) === "success",
+      );
+      if (succeeded) setDreamSkinRestartPending(false);
+      return succeeded;
+    } finally {
+      launchPendingRef.current = false;
+      setLaunchPending(false);
     }
-    showNotice(t("重启 Codex++"), t("正在等待 Codex 重新启动…"), "accepted");
-    const completion = await waitForLaunchCompletion(result.launchStartedAtMs);
-    showLaunchCompletionNotice(t("重启 Codex++"), completion);
-    const succeeded = Boolean(
-      completion
-      && resolveLaunchStatus(completion.latest_launch, result.launchStartedAtMs ?? 0) === "success",
-    );
-    if (succeeded) setPendingDreamSkinRestart(null);
-    return succeeded;
   };
 
-  const launchCommand = async (command: "launch_codex_plus" | "restart_codex_plus", syncActiveRelay = false) => {
+  /** 侧栏 Codex 行的「停止」：结束主 Codex，和重启共用停止流程。 */
+  const stopCodex = async (): Promise<boolean> => {
+    if (launchPendingRef.current) return false;
+    launchPendingRef.current = true;
+    setLaunchPending(true);
+    try {
+      const result = await launchCommand("stop_codex_plus");
+      if (result) showNotice(t("停止 Codex"), result.message, result.status);
+      await refreshOverview(true);
+      return Boolean(result && isSuccessStatus(result.status));
+    } finally {
+      launchPendingRef.current = false;
+      setLaunchPending(false);
+    }
+  };
+
+  const launchCommand = async (command: "launch_codex_plus" | "restart_codex_plus" | "stop_codex_plus", syncActiveRelay = false) => {
     const result = await run(() =>
       call<LaunchCommandResult>(command, {
         request: {
@@ -2059,137 +1903,9 @@ export function App() {
     return null;
   };
 
-  const showLaunchCompletionNotice = (title: string, result: OverviewResult | null) => {
-    const status = result?.latest_launch;
-    if (!status) {
-      showNotice(title, t("启动仍在后台进行，可在概览的“最近启动”中查看状态。"), "accepted");
-      return;
-    }
-    if (["failed", "crashed", "stopped"].includes(status.status)) {
-      showNotice(title, status.message || t("Codex 启动失败。"), "failed");
-      return;
-    }
-    const message = status.status === "running_degraded"
-      ? t("Codex 已启动，增强功能仍在等待页面连接。")
-      : t("Codex 已成功启动。");
-    showNotice(title, message, "ok");
-  };
-
-  const repairPluginMarketplace = async () => {
-    if (pluginMarketplaceProgress.active) return;
-    setPluginMarketplaceProgress({ active: true, percent: 8, message: t("正在检查本地插件市场…") });
-    const progressTimer = window.setInterval(() => {
-      setPluginMarketplaceProgress((current) => {
-        if (!current.active) return current;
-        const nextPercent = Math.min(92, current.percent + 9);
-        const message =
-          nextPercent < 28
-            ? t("正在连接 openai/plugins…")
-            : nextPercent < 62
-              ? t("正在下载插件市场快照…")
-              : nextPercent < 84
-                ? t("正在解压并校验插件文件…")
-                : t("正在写入 Codex 配置…");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 500);
-    try {
-      const result = await run(() => call<PluginMarketplaceRepairResult>("repair_plugin_marketplace"));
-      if (result) {
-        setPluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
-        showNotice(t("插件市场修复"), result.message, result.status);
-      } else {
-        setPluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: t("插件市场修复失败，请查看错误提示后重试。"),
-        });
-      }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const refreshRemotePluginMarketplace = async (silent = false) => {
-    const result = await run(() => call<RemotePluginMarketplaceResult>("remote_plugin_marketplace_status"));
-    if (result) {
-      setRemotePluginMarketplace(result);
-      if (!silent) {
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
-      }
-      if (!silent) showNotice(t("官方远端插件缓存"), result.message, result.status);
-    }
-    return result;
-  };
-
-  const repairRemotePluginMarketplace = async () => {
-    if (remotePluginMarketplaceProgress.active) return;
-    setRemotePluginMarketplaceProgress({
-      active: true,
-      percent: 18,
-      message: t("正在检查内置官方远端插件缓存…"),
-    });
-    const progressTimer = window.setInterval(() => {
-      setRemotePluginMarketplaceProgress((current) => {
-        if (!current.active) return current;
-        const nextPercent = Math.min(92, current.percent + 18);
-        const message =
-          nextPercent < 50
-            ? t("正在释放内置远端插件快照…")
-            : nextPercent < 78
-              ? t("正在注册官方远端插件市场…")
-              : t("正在刷新官方远端插件缓存状态…");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 450);
-    try {
-      const result = await run(() => call<RemotePluginMarketplaceResult>("repair_remote_plugin_marketplace"));
-      if (result) {
-        setRemotePluginMarketplace(result);
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: result.message,
-        });
-        showNotice(t("官方远端插件缓存"), result.message, result.status);
-      } else {
-        setRemotePluginMarketplaceProgress({
-          active: false,
-          percent: 100,
-          message: t("官方远端插件缓存修复失败，请查看错误提示后重试。"),
-        });
-      }
-    } finally {
-      window.clearInterval(progressTimer);
-    }
-  };
-
-  const installEntrypoints = async () => {
-    const result = await run(() => call<InstallResult>("install_entrypoints"));
-    if (result) {
-      showNotice(t("入口安装"), result.message, result.status);
-      await refreshOverview(true);
-    }
-  };
-
-  const uninstallEntrypoints = async () => {
-    const result = await run(() =>
-      call<InstallResult>("uninstall_entrypoints", {
-        options: { removeOwnedData },
-      }),
-    );
-    if (result) {
-      showNotice(t("入口卸载"), result.message, result.status);
-      await refreshOverview(true);
-    }
+  const showLaunchCompletionNotice = (title: string, result: OverviewResult | null, requestedAt?: number) => {
+    const notice = launchCompletionNotice(result?.latest_launch ?? null, requestedAt ?? 0);
+    showNotice(title, t(notice.message), notice.status);
   };
 
   const repairShortcuts = async () => {
@@ -2200,99 +1916,259 @@ export function App() {
     }
   };
 
-  const watcherAction = async (command: string) => {
-    const result = await run(() => call<WatcherResult>(command));
+  const setWatcherEnabled = async (enabled: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_enabled", { enabled }));
     if (result) {
       setWatcher(result);
-      showNotice(t("Watcher 操作"), result.message, result.status);
+      showNotice(t("开机打开 Codex++"), result.message, result.status);
+    }
+  };
+
+  const setWatcherStartMinimized = async (minimized: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_minimized", { minimized }));
+    if (result) {
+      setWatcher(result);
+      showNotice(t("开机启动自动最小化"), result.message, result.status);
+    }
+  };
+
+  const setWatcherStartCodex = async (startCodex: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_codex", { startCodex }));
+    if (result) {
+      setWatcher(result);
+      showNotice(t("登录时自动启动 Codex"), result.message, result.status);
+    }
+  };
+
+  const setWatcherStartCodexOnOpen = async (enabled: boolean) => {
+    const result = await run(() => call<WatcherResult>("set_watcher_start_codex_on_open", { enabled }));
+    if (result) {
+      setWatcher(result);
+      showNotice(t("打开 Codex++ 时自动启动 Codex"), result.message, result.status);
+    }
+  };
+
+  // 启动时的后台检查早于设置加载：先单独读一次更新偏好，避免漏掉「跳过此版本」和「关闭自动检查」。
+  const ensureUpdatePreferences = async () => {
+    try {
+      const result = await call<SettingsResult>("load_settings");
+      if (!updateNotifications.current.preferencesLoaded) updateNotifications.current.setPreferences(updatePreferencesFrom(result.settings));
+    } catch {
+      // 读不到设置时按默认（自动检查、不跳过）继续，不打扰用户。
     }
   };
 
   const checkUpdate = async (silent = false) => {
-    const result = await run(() => call<UpdateResult>("check_update"));
-    if (result) {
-      setUpdate(result);
-      if (!silent || result.updateAvailable) {
+    if (silent) {
+      if (!updateNotifications.current.preferencesLoaded) await ensureUpdatePreferences();
+      // 关闭「启动时自动检查更新」后，启动与定时的后台检查都不再联网；手动检查不受影响。
+      if (!updateNotifications.current.autoCheckEnabled()) return;
+    }
+    if (updateInstallPending.current) return;
+    if (updateCheckPending.current) {
+      // 手动检查复用正在进行的后台请求，但仍按用户主动检查显示结果。
+      if (!silent) updateCheckPending.current.manual = true;
+      return;
+    }
+    const request = { manual: !silent };
+    updateCheckPending.current = request;
+    try {
+      const result = await call<UpdateResult>("check_update");
+      if (updateCheckPending.current !== request) return;
+      // 后台检查失败时保留上次可用的安装包，手动检查仍显示错误。
+      if (request.manual || result.status !== "failed") setUpdate(result);
+      if (result.status !== "failed") void downloadUpdateInBackground(result);
+      // 后台检查到新版本不弹窗：安装包在后台下载，侧栏底部卡片提示「已下载 · 点击安装」，点了再弹窗。
+      // 只有用户主动点「检查更新」才直接弹窗。
+      if (!request.manual) return;
+      if (updateNotifications.current.shouldPrompt(result, true)) {
+        setUpdatePrompt(result);
+      } else {
         showNotice(t("GitHub Release 检查"), result.message, result.status);
       }
+    } catch (error) {
+      if (updateCheckPending.current === request && request.manual) showNotice(t("GitHub Release 检查"), stringifyError(error), "failed");
+    } finally {
+      if (updateCheckPending.current === request) updateCheckPending.current = null;
     }
   };
 
-  const performUpdate = async () => {
-    if (updateInstallProgress.active) return;
-    const release =
-      update?.latestVersion && update.assetName && update.assetUrl
-        ? {
-            version: update.latestVersion,
-            url: "",
-            body: update.releaseSummary ?? "",
-            asset_name: update.assetName,
-            asset_url: update.assetUrl,
-          }
-        : null;
+  const closeUpdatePrompt = () => {
+    if (updatePrompt?.latestVersion) updateNotifications.current.dismiss(updatePrompt.latestVersion);
+    setUpdatePrompt(null);
+  };
+
+  // 「跳过此版本」：本次会话立即生效，并只把这一个键写进 settings.json；
+  // 写完只合并该键和版本号，别处没保存的草稿保持不动。
+  const skipUpdateVersion = async (version: string) => {
+    updateNotifications.current.skipVersion(version);
+    setUpdatePrompt(null);
+    try {
+      const result = await call<SettingsResult>("skip_update_version", { version });
+      if (!isSuccessStatus(result.status)) {
+        showNotice(t("跳过此版本"), result.message, "failed");
+        return;
+      }
+      const fresh = normalizeSettings(result.settings);
+      setSettings(result);
+      setSettingsForm((current) => ({ ...current, updateSkippedVersion: fresh.updateSkippedVersion, revision: fresh.revision }));
+    } catch (error) {
+      showNotice(t("跳过此版本"), stringifyError(error), "failed");
+    }
+  };
+
+  const releaseOf = (selected: UpdateResult | null | undefined) =>
+    selected?.latestVersion && selected.assetName && selected.assetUrl
+      ? {
+          version: selected.latestVersion,
+          url: "",
+          body: selected.releaseSummary ?? "",
+          asset_name: selected.assetName,
+          asset_url: selected.assetUrl,
+          asset_sha256: selected.assetSha256 ?? null,
+          checksums_url: selected.checksumsUrl ?? null,
+          prerelease: selected.prerelease === true,
+        }
+      : null;
+
+  /**
+   * 「有可用更新时自动下载」：检查到新版本就在后台把安装包下好，只下载、不安装；
+   * 用户点「安装」时 perform_update 直接用下好的安装包。失败不打扰用户，点「安装」时会重新下载。
+   */
+  const downloadUpdateInBackground = async (result: UpdateResult) => {
+    const release = releaseOf(result);
+    if (!result.updateAvailable || !release) return;
+    if (result.downloaded) {
+      setUpdateDownload({ version: release.version, state: "ready", percent: 100 });
+      return;
+    }
+    if (!updateNotifications.current.preferencesLoaded) await ensureUpdatePreferences();
+    if (!updateNotifications.current.autoDownloadEnabled()) return;
+    if (updateDownloadPending.current === release.version || updateInstallPending.current) return;
+    updateDownloadPending.current = release.version;
+    setUpdateDownload({ version: release.version, state: "downloading", percent: null });
+    let finish = () => {};
+    updateDownloadPromise.current = new Promise<void>((resolve) => { finish = resolve; });
+    let unlisten: (() => void) | null = null;
+    try {
+      unlisten = await listen<UpdateProgressEvent>("update-download-progress", (event) => {
+        const progress = event.payload;
+        setUpdateDownload({ version: release.version, state: "downloading", percent: progress.stage === "downloading" ? progress.percent ?? null : 100 });
+      });
+      const downloaded = await call<UpdateResult>("download_update", { release });
+      if (isSuccessStatus(downloaded.status)) {
+        setUpdateDownload({ version: release.version, state: "ready", percent: 100 });
+        setUpdate((current) => (current?.latestVersion === release.version ? { ...current, downloaded: true } : current));
+      } else {
+        setUpdateDownload({ version: release.version, state: "failed", percent: null, message: downloaded.message });
+      }
+    } catch (error) {
+      setUpdateDownload({ version: release.version, state: "failed", percent: null, message: stringifyError(error) });
+    } finally {
+      updateDownloadPending.current = null;
+      updateDownloadPromise.current = null;
+      finish();
+      unlisten?.();
+    }
+  };
+
+  const performUpdate = async (selectedUpdate = update) => {
+    if (updateInstallPending.current) return;
+    const release = releaseOf(selectedUpdate);
+    if (!release) {
+      showNotice(t("更新安装"), t("请先检查更新并选择可下载的 Release asset。"), "failed");
+      return;
+    }
+    updateInstallPending.current = true;
     setUpdateInstallProgress({
       active: true,
-      percent: 8,
-      message: t("正在准备安装包下载…"),
+      percent: 0,
+      indeterminate: true,
+      message: updateDownloadPromise.current ? t("正在等后台下载完成…") : t("正在准备下载安装包…"),
     });
-    const startedAt = Date.now();
-    const progressTimer = window.setInterval(() => {
-      setUpdateInstallProgress((current) => {
-        if (!current.active) return current;
-        const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
-        const nextPercent =
-          elapsedSeconds < 3
-            ? Math.min(24, current.percent + 4)
-            : elapsedSeconds < 15
-              ? Math.min(68, current.percent + 3)
-              : elapsedSeconds < 45
-                ? Math.min(86, current.percent + 1)
-                : Math.min(99, current.percent + 0.2);
-        const message =
-          elapsedSeconds < 3
-            ? t("正在获取 GitHub Release 信息…")
-            : elapsedSeconds < 15
-              ? t("正在下载安装包…")
-              : elapsedSeconds < 45
-                ? t("正在写入安装包…")
-                : t("下载或启动耗时较长，请保持窗口打开；完成或失败后会自动更新状态。");
-        return { ...current, percent: nextPercent, message };
-      });
-    }, 500);
+    // 后台还在下这个版本：等它下完，perform_update 会直接用下好的安装包。
+    if (updateDownloadPromise.current) await updateDownloadPromise.current;
+    const fallbackTimer = window.setTimeout(() => {
+      setUpdateInstallProgress((current) =>
+        current.active && current.indeterminate
+          ? { ...current, message: t("更新包仍在处理中，请保持窗口打开；完成后会自动更新状态。") }
+          : current,
+      );
+    }, 15_000);
+    let unlisten: (() => void) | null = null;
     try {
+      unlisten = await listen<UpdateProgressEvent>("update-progress", (event) => {
+        const progress = event.payload;
+        const message =
+          progress.stage === "downloading"
+            ? t("正在下载安装包…")
+            : progress.stage === "writing"
+              ? t("正在写入安装包并准备安装…")
+              : t("正在启动安装器…");
+        setUpdateInstallProgress({
+          active: true,
+          percent: progress.stage === "downloading" ? (progress.percent ?? 0) : 0,
+          indeterminate: progress.stage !== "downloading" || progress.percent == null,
+          message,
+        });
+      });
       const result = await run(() => call<UpdateResult>("perform_update", { release }));
       if (result) {
-        setUpdate(result);
+        setUpdate({ ...selectedUpdate!, ...result });
         setUpdateInstallProgress({
           active: false,
           percent: result.progress ?? 100,
+          indeterminate: false,
           message: result.message,
+          failed: result.status === "failed",
         });
         showNotice(t("更新安装"), result.message, result.status);
       } else {
         setUpdateInstallProgress({
           active: false,
           percent: 100,
+          indeterminate: false,
           message: t("安装包更新失败，请查看错误提示后重试。"),
+          failed: true,
         });
       }
+    } catch (error) {
+      const message = stringifyError(error);
+      setUpdateInstallProgress({ active: false, percent: 0, indeterminate: false, message, failed: true });
+      showNotice(t("更新安装"), message, "failed");
     } finally {
-      window.clearInterval(progressTimer);
+      updateInstallPending.current = false;
+      window.clearTimeout(fallbackTimer);
+      unlisten?.();
     }
   };
 
   const saveSettings = async () => {
     const next = normalizeSettings(settingsForm);
+    const webSearchIssue = webSearchSettingsValidationMessage(webSearchSettingsIssue(next.webSearch));
+    if (webSearchIssue) {
+      showNotice(t("Web 搜索"), webSearchIssue, "failed");
+      return;
+    }
     const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
     if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showNotice(t("设置保存"), result.message, result.status);
+      if (isSuccessStatus(result.status)) {
+        setSettings(result);
+        setSettingsForm(normalizeSettings(result.settings));
+      }
+      showNotice(t("设置保存"), route === "weixin" && result.status === "ok"
+        ? t("已保存，下一条微信消息生效。")
+        : result.message, result.status);
     }
   };
 
   const saveSettingsValue = async (next: BackendSettings, silent = true) => {
     const normalized = normalizeSettings(next);
+    const webSearchIssue = webSearchSettingsValidationMessage(webSearchSettingsIssue(normalized.webSearch));
+    if (webSearchIssue) {
+      showNotice(t("Web 搜索"), webSearchIssue, "failed");
+      return null;
+    }
     const result = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
     if (result && isSuccessStatus(result.status)) {
       const saved = normalizeSettings(result.settings);
@@ -2302,8 +2178,56 @@ export function App() {
       return saved;
     }
     if (result) showNotice(t("设置保存"), result.message, result.status);
-    await refreshSettings(true);
+    // 保留草稿供用户重载后合并，不能拿最新版本号自动重试旧快照。
     return null;
+  };
+
+  const saveCommonTemplate = async (original: string, contents: string) => {
+    const current = await run(() => invoke<BackendSettings>("read_relay_common_config", { draft: contents }));
+    if (!current) return null;
+    if ((current.relayCommonConfigContents ?? "") !== original) {
+      showNotice(t("通用配置文件"), t("供应商配置已变更。请保留需要的草稿，再返回列表重新打开。"), "failed");
+      return null;
+    }
+    // 模板草稿不能用全局保存的自动重试覆盖刚被外部修改的模板。
+    const result = await run(() => invoke<SettingsResult>("save_settings", {
+      settings: { ...current, relayCommonConfigContents: contents },
+      expectedRevision: current.revision,
+    }));
+    if (!result || !isSuccessStatus(result.status)) {
+      if (result) showNotice(t("设置保存"), result.message, result.status);
+      return null;
+    }
+    const saved = normalizeSettings(result.settings);
+    const previous = normalizeSettings(settingsRef.current?.settings ?? current);
+    setSettings(result);
+    setSettingsForm(form => {
+      if (form.revision !== previous.revision) return form;
+      const merged = mergeRotatedAuthContents(rebaseSettingsEdits(form, previous, saved), previous, saved);
+      return { ...merged, relayCommonConfigContents: saved.relayCommonConfigContents };
+    });
+    showNotice(t("通用配置文件"), t("已保存。请重新应用使用通用配置的供应商。"), "ok");
+    return result;
+  };
+
+  /// 自动保存：不弹成功提示；校验不过就不保存，把原因交给页面显示，避免输入到一半就弹窗。
+  ///
+  /// 保存期间用户又改了表单时，保留新草稿、只同步版本号（否则下一次保存会撞版本冲突），
+  /// 草稿仍是「有修改」，由页面下一轮再存。
+  const autoSaveSettings = async (snapshot: BackendSettings): Promise<AutoSaveOutcome> => {
+    const normalized = normalizeSettings(snapshot);
+    const webSearchIssue = webSearchSettingsValidationMessage(webSearchSettingsIssue(normalized.webSearch));
+    if (webSearchIssue) return { status: "invalid", message: webSearchIssue };
+    try {
+      const result = await call<SettingsResult>("save_settings", { settings: normalized });
+      if (!isSuccessStatus(result.status)) return { status: "failed", message: result.message };
+      const saved = normalizeSettings(result.settings);
+      setSettings(result);
+      setSettingsForm((current) => (backendSettingsEqual(current, snapshot) ? saved : { ...current, revision: saved.revision }));
+      return { status: "saved" };
+    } catch (error) {
+      return { status: "failed", message: stringifyError(error) };
+    }
   };
 
   const beginWeixinQrLogin = async () => {
@@ -2342,10 +2266,11 @@ export function App() {
         title: kind === "workDir" ? t("选择微信连接工作目录") : t("选择 Codex CLI"),
       });
       if (typeof selected !== "string" || !selected.trim()) return;
-      setSettingsForm((current) => ({
-        ...current,
-        [kind === "workDir" ? "weixinConnectWorkDir" : "weixinConnectCodexPath"]: selected.trim(),
-      }));
+      if (kind === "codexPath") {
+        await saveSettingsValue({ ...settingsForm, weixinConnectCodexPath: selected.trim() }, false);
+      } else {
+        setSettingsForm((current) => ({ ...current, weixinConnectWorkDir: selected.trim() }));
+      }
     } catch (error) {
       showNotice(t("微信连接"), stringifyError(error), "failed");
     }
@@ -2356,10 +2281,8 @@ export function App() {
     if (!result) return;
     const path = result.path?.trim();
     if (isSuccessStatus(result.status) && path) {
-      setSettingsForm((current) => ({
-        ...current,
-        weixinConnectCodexPath: path,
-      }));
+      const saved = await saveSettingsValue({ ...settingsForm, weixinConnectCodexPath: path }, false);
+      if (!saved) return;
     }
     showResultNotice(t("Codex CLI 路径"), result);
   };
@@ -2373,12 +2296,75 @@ export function App() {
     }
   };
 
-  const resetImageOverlaySettings = async () => {
-    const result = await run(() => call<SettingsResult>("reset_image_overlay_settings"));
+  const exportSettings = async () => {
+    try {
+      const selected = await saveDialog({
+        title: t("导出 Codex++ 配置"),
+        defaultPath: "codex-plus-plus-settings.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!selected) return;
+      const result = await run(() => call<CommandResult<{ path: string }>>("export_settings", {
+        path: selected,
+        settings: normalizeSettings(settingsForm),
+      }));
+      if (result) showNotice(t("导出 Codex++ 配置"), result.message, result.status);
+    } catch (error) {
+      showNotice(t("导出 Codex++ 配置"), stringifyError(error), "failed");
+    }
+  };
+
+  const importSettings = async () => {
+    try {
+      const selected = await open({
+        title: t("导入 Codex++ 配置"),
+        multiple: false,
+        directory: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof selected !== "string" || !selected.trim()) return;
+      const result = await run(() => call<SettingsResult>("preview_import_settings", { path: selected }));
+      if (!result || !isSuccessStatus(result.status)) {
+        if (result) showNotice(t("导入 Codex++ 配置"), result.message, result.status);
+        return;
+      }
+      setSettings(settings ?? result);
+      setSettingsForm({ ...normalizeSettings(result.settings), importPreviewRevision: result.settings.revision });
+      showNotice(t("导入 Codex++ 配置"), result.message, "ok");
+    } catch (error) {
+      showNotice(t("导入 Codex++ 配置"), stringifyError(error), "failed");
+    }
+  };
+
+  const chooseSettingsPath = async () => {
+    try {
+      const selected = await saveDialog({
+        title: t("选择配置文件路径"),
+        defaultPath: "settings.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!selected) return;
+      const result = await run(() => call<SettingsResult>("set_settings_path", { path: selected }));
+      if (result) {
+        if (isSuccessStatus(result.status)) {
+          setSettings(result);
+          setSettingsForm(normalizeSettings(result.settings));
+        }
+        showNotice(t("配置文件路径"), result.message, result.status);
+      }
+    } catch (error) {
+      showNotice(t("配置文件路径"), stringifyError(error), "failed");
+    }
+  };
+
+  const resetSettingsPath = async () => {
+    const result = await run(() => call<SettingsResult>("reset_settings_path"));
     if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      showNotice(t("图片覆盖层"), result.message, result.status);
+      if (isSuccessStatus(result.status)) {
+        setSettings(result);
+        setSettingsForm(normalizeSettings(result.settings));
+      }
+      showNotice(t("配置文件路径"), result.message, result.status);
     }
   };
 
@@ -2395,25 +2381,110 @@ export function App() {
     return result;
   };
 
+  const refreshSessionIndexRepairReport = async (isCurrent = () => true) => {
+    if (sessionIndexReportLoading.current || sessionIndexRepairRunning.current) return;
+    sessionIndexReportLoading.current = true;
+    try {
+      // 持久报告读取失败时保留现有结果，后台刷新不触发全局通知或忙碌状态。
+      const result = await call<CommandResult<{ report: SessionIndexRepairReport | null }>>(
+        "load_session_index_repair_report",
+      );
+      if (isCurrent() && !sessionIndexRepairRunning.current && isSuccessStatus(result.status)) {
+        setSessionIndexRepairReportError(null);
+        setSessionIndexRepairReport((previous) => {
+          if ((previous?.checkedAtMs ?? 0) > (result.report?.checkedAtMs ?? 0)) return previous;
+          return keepIfSame(previous, result.report);
+        });
+      } else if (isCurrent() && !isSuccessStatus(result.status)) {
+        setSessionIndexRepairReportError(result.message || t("读取会话索引修复报告失败"));
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        setSessionIndexRepairReportError(
+          tf("读取会话索引修复报告失败：{0}", [stringifyError(error)]),
+        );
+      }
+    } finally {
+      sessionIndexReportLoading.current = false;
+    }
+  };
+
+  const repairSessionIndex = async () => {
+    if (sessionIndexRepairRunning.current || providerSyncProgress.active) return;
+    sessionIndexRepairRunning.current = true;
+    setSessionIndexRepairActive(true);
+    try {
+      const result = await run(() => call<CommandResult<SessionIndexRepairReport>>("repair_session_index"));
+      if (result) {
+        if (isSuccessStatus(result.status)) {
+          setSessionIndexRepairReport(result);
+          await refreshLocalSessions(true);
+        }
+        showNotice(t("修复会话索引"), result.message, result.status);
+      }
+    } finally {
+      sessionIndexRepairRunning.current = false;
+      setSessionIndexRepairActive(false);
+    }
+  };
+
+  const recoverProviderSync = async () => {
+    const backupDir = providerSyncProgress.result?.backupDir;
+    if (providerSyncProgress.active || !backupDir) return;
+    if (!(await appConfirm(t("恢复这次未完成的修复？期间被其他操作修改的数据会保留，并报告冲突。"), { title: t("恢复修复"), confirmText: t("恢复") }))) return;
+    setProviderSyncProgress((current) => ({ ...current, active: true, message: t("正在恢复…") }));
+    try {
+      const result = await run(() => call<CommandResult<ProviderSyncPayload>>("recover_provider_sync", { backupDir }));
+      if (result) {
+        setProviderSyncProgress({ active: false, percent: 100, message: result.message, result });
+        showNotice(t("恢复历史会话修复"), result.message, result.status);
+        await refreshLocalSessions(true);
+      }
+    } finally {
+      setProviderSyncProgress((current) => ({ ...current, active: false }));
+    }
+  };
+
   const syncProvidersNow = async () => {
+    if (sessionIndexRepairRunning.current) return;
     if (providerSyncProgress.active) return;
     setProviderSyncProgress({
       active: true,
-      percent: 12,
-      message: selectedProviderSyncTarget ? tf("正在同步到 {0}…", [selectedProviderSyncTarget]) : t("正在扫描历史会话与索引…"),
+      percent: 0,
+      message: t("正在扫描历史会话与索引…"),
       result: null,
     });
-    const progressTimer = window.setInterval(() => {
-      setProviderSyncProgress((current) => {
-        if (!current.active) return current;
-        return {
-          ...current,
-          percent: Math.min(88, current.percent + 8),
-          message: current.percent < 40 ? t("正在检查会话 provider 标记…") : t("正在写入修复与备份…"),
-        };
-      });
-    }, 350);
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<ProviderSyncStreamProgress>("provider-sync-progress", (event) => {
+        const progress = event.payload;
+        const message = (() => {
+          switch (progress.phase) {
+            case "scanning":
+              return t("正在扫描历史会话与索引…");
+            case "planning":
+              return t("正在检查会话 provider 标记…");
+            case "backing_up":
+              return t("正在创建修复备份…");
+            case "rewriting":
+              return t("正在写入会话修复…");
+            case "updating_indexes":
+              return t("正在更新会话索引…");
+            case "rolling_back":
+              return t("正在回滚已写入的会话…");
+            case "complete":
+              return t("正在完成历史会话修复…");
+          }
+        })();
+        setProviderSyncProgress((current) => {
+          if (!current.active) return current;
+          return {
+            ...current,
+            percent: Math.max(current.percent, providerSyncStreamPercent(progress)),
+            message,
+          };
+        });
+      });
       const targetProvider = selectedProviderSyncTarget || undefined;
       const result = await run(() =>
         call<CommandResult<ProviderSyncPayload>>("sync_providers_now", { targetProvider }),
@@ -2500,8 +2571,17 @@ export function App() {
           result: null,
         });
       }
+    } catch (error) {
+      const message = stringifyError(error);
+      setProviderSyncProgress({
+        active: false,
+        percent: 100,
+        message,
+        result: null,
+      });
+      showNotice(t("历史会话修复"), message, "failed");
     } finally {
-      window.clearInterval(progressTimer);
+      unlisten?.();
     }
   };
 
@@ -2519,23 +2599,10 @@ export function App() {
     }
     const result = await run(() => call<RelayResult>("apply_relay_injection"));
     if (result) {
-      setRelay(result);
       await refreshRelayFiles(true);
       if (!silent || !isSuccessStatus(result.status)) showNotice(t("官方混入 API Key"), result.message, result.status);
     }
     return !!result && isSuccessStatus(result.status) && result.configured;
-  };
-
-  const saveLaunchMode = async (launchMode: LaunchMode, silent = false, baseSettings: BackendSettings = settingsForm) => {
-    const next = { ...baseSettings, launchMode };
-    setSettingsForm(next);
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: next }));
-    if (result) {
-      setSettings(result);
-      setSettingsForm(normalizeSettings(result.settings));
-      if (!silent) showNotice(t("Codex增强模式"), result.message, result.status);
-    }
-    return result;
   };
 
   const applyPureApiInjection = async (silent = false) => {
@@ -2552,7 +2619,6 @@ export function App() {
     }
     const result = await run(() => call<RelayResult>("apply_pure_api_injection"));
     if (result) {
-      setRelay(result);
       await refreshRelayFiles(true);
       if (!silent || !isSuccessStatus(result.status)) showNotice(t("纯 API 模式"), result.message, result.status);
     }
@@ -2562,7 +2628,6 @@ export function App() {
   const clearRelayInjection = async (silent = false) => {
     const result = await run(() => call<RelayResult>("clear_relay_injection"));
     if (result) {
-      setRelay(result);
       await refreshRelayFiles(true);
       if (!silent || !isSuccessStatus(result.status)) showNotice(t("官方登录模式"), result.message, result.status);
     }
@@ -2576,44 +2641,23 @@ export function App() {
       if (!silent || !isSuccessStatus(result.status)) {
         showNotice(kind === "config" ? "config.toml" : "auth.json", result.message, result.status);
       }
-      await refreshRelay(true);
     }
   };
 
-  const upsertContextEntry = async (next: BackendSettings, kind: ContextKind, id: string, tomlBody: string) => {
-    const result = await run(() =>
-      call<ContextEntriesResult>("upsert_context_entry", {
-        request: { settings: next, kind, id, tomlBody },
-      }),
-    );
-    if (!result) return null;
-    let normalized = normalizeSettings(result.settings);
-    const saveResult = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (saveResult) {
-      setSettings(saveResult);
-      normalized = normalizeSettings(saveResult.settings);
+  /**
+   * MCP 页的开关 / 编辑 / 删除：一次后端调用完成改公共配置、保存设置、同步 live config.toml
+   * （原来是三次串行往返）。tomlBody 为 null 表示删除。返回是否全部成功。
+   */
+  const applyContextEntry = async (next: BackendSettings, kind: ContextKind, id: string, tomlBody: string | null) => {
+    const result = await run(() => call<AppliedContextEntryResult>("apply_context_entry", { request: { settings: next, kind, id, tomlBody } }));
+    if (!result) return false;
+    if (result.saved) {
+      setSettings({ status: "ok", message: result.message, ...result.saved });
+      setSettingsForm(normalizeSettings(result.saved.settings));
     }
-    setSettingsForm(normalized);
+    if (result.liveEntries) setLiveContextEntries(result.liveEntries);
     if (!isSuccessStatus(result.status)) showResultNotice(t("MCP&插件"), result);
-    return normalized;
-  };
-
-  const deleteContextEntry = async (next: BackendSettings, kind: ContextKind, id: string) => {
-    const result = await run(() =>
-      call<ContextEntriesResult>("delete_context_entry", {
-        request: { settings: next, kind, id },
-      }),
-    );
-    if (!result) return null;
-    let normalized = normalizeSettings(result.settings);
-    const saveResult = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (saveResult) {
-      setSettings(saveResult);
-      normalized = normalizeSettings(saveResult.settings);
-    }
-    setSettingsForm(normalized);
-    if (!isSuccessStatus(result.status)) showResultNotice(t("MCP&插件"), result);
-    return normalized;
+    return isSuccessStatus(result.status);
   };
 
   const previewMcpServersJson = async (json: string) => {
@@ -2655,13 +2699,8 @@ export function App() {
 
   const diagnoseRelayProfile = async (profile: RelayProfile) => {
     const result = await run(() => call<ProviderDoctorResult>("diagnose_relay_profile", { profile }));
-    if (result) showNotice("Provider Doctor", result.message, result.status);
+    // 结果在诊断弹窗里逐项展示，不再另弹一条提示。
     return result ?? null;
-  };
-
-  const testStepwiseSettings = async (settings: BackendSettings) => {
-    const result = await run(() => call<StepwiseTestResult>("test_stepwise_settings", { settings }));
-    if (result) showNotice("Stepwise 测试", result.message, result.status);
   };
 
   const fetchRelayProfileModels = async (profile: RelayProfile) => {
@@ -2670,35 +2709,46 @@ export function App() {
     return result && isSuccessStatus(result.status) ? result.models : null;
   };
 
-  const fetchSub2ApiBilling = async (profile: RelayProfile) => {
-    const result = await run(() => call<Sub2ApiBillingResult>("fetch_sub2api_billing", { profile }));
-    if (result) showNotice("Sub2API", result.message, result.status);
-    return result && isSuccessStatus(result.status) ? result : null;
-  };
-
   const switchOfficialMode = async () => {
     const switched = await clearRelayInjection(true);
     if (!switched) return;
-    const result = await saveLaunchMode("relay", true);
-    if (result) showNotice(t("官方登录模式"), t("已切回官方登录；Codex增强已设为兼容增强。"), result.status);
+    showNotice(t("官方登录模式"), t("已切回官方登录。"), "ok");
   };
 
   const switchPureApiMode = async () => {
     const switched = await applyPureApiInjection(true);
     if (!switched) return;
-    const result = await saveLaunchMode("patch", true);
-    if (result) showNotice(t("纯 API 模式"), t("已切换到纯 API；Codex增强已设为完整增强。"), result.status);
+    showNotice(t("纯 API 模式"), t("已切换到纯 API。"), "ok");
   };
 
-  const switchRelayProfile = async (next: BackendSettings, previousActiveRelayId = settingsForm.activeRelayId) => {
-    if (relaySwitching) {
+  // 同步占住切换：切换前的校验和快照回填是异步的，state 要到下一次渲染才更新，连点两下会发起两次切换。
+  const relaySwitchingRef = useRef(false);
+  const switchRelayProfile = async (
+    next: BackendSettings,
+    previousActiveRelayId = settingsForm.activeRelayId,
+    liveConflictResolution?: LiveConflictResolution,
+  ): Promise<boolean> => {
+    if (relaySwitchingRef.current) {
       showNotice(t("供应商切换中"), t("上一次切换还没有完成，请稍后再试。"), "failed");
-      return;
+      return false;
     }
+    relaySwitchingRef.current = true;
+    try {
+      return await performRelaySwitch(next, previousActiveRelayId, liveConflictResolution);
+    } finally {
+      relaySwitchingRef.current = false;
+    }
+  };
+
+  const performRelaySwitch = async (
+    next: BackendSettings,
+    previousActiveRelayId: string,
+    liveConflictResolution?: LiveConflictResolution,
+  ): Promise<boolean> => {
     let switchSettings = normalizeSettings(next);
     if (!switchSettings.relayProfilesEnabled) {
       showNotice(t("供应商配置已关闭"), t("当前不会写入 Codex config.toml / auth.json。打开供应商配置总开关后再切换。"), "failed");
-      return;
+      return false;
     }
     const targetBeforeSnapshot = activeRelayProfile(switchSettings);
     logDiagnostic("switchRelayProfile.start", {
@@ -2716,9 +2766,12 @@ export function App() {
         error: validationError,
       });
       showNotice(t("供应商配置可能不正确"), validationError, "failed");
-      return;
+      return false;
     }
-    switchSettings = await snapshotActiveRelayFilesBeforeSwitch(switchSettings, previousActiveRelayId);
+    // 用户已在冲突弹窗里做了选择时，回填交给后端按选择处理，不再先跑一遍注定失败的回填。
+    if (!liveConflictResolution) {
+      switchSettings = await snapshotActiveRelayFilesBeforeSwitch(switchSettings, previousActiveRelayId);
+    }
     const selectedAfterSave = activeRelayProfile(switchSettings);
     const command = relayProfileSwitchCommand(selectedAfterSave);
 
@@ -2727,22 +2780,26 @@ export function App() {
       targetRelayName: selectedAfterSave.name,
       previousActiveRelayId,
       command,
+      liveConflictResolution: liveConflictResolution ?? null,
     });
+    let liveConflict: { profileId: string; profileName: string } | null = null;
+    let switched = false;
     setRelaySwitching(true);
     try {
       const result = await run(() =>
         call<RelaySwitchResult>("switch_relay_profile", {
-          request: { settings: switchSettings, previousActiveRelayId },
+          request: { settings: switchSettings, previousActiveRelayId, liveConflictResolution },
         }),
       );
       if (!result) {
         logDiagnostic("switchRelayProfile.apply_no_result", {
           targetRelayId: selectedAfterSave.id,
         });
-        return;
+        return false;
       }
       const selectedSettings = normalizeSettings(result.settings);
       setSettings({
+        revision: selectedSettings.revision || "",
         status: result.status,
         message: result.message,
         settings: selectedSettings,
@@ -2750,11 +2807,6 @@ export function App() {
         user_scripts: result.user_scripts as UserScriptInventory,
       });
       setSettingsForm(selectedSettings);
-      setRelay({
-        status: result.status,
-        message: result.message,
-        ...result.relay,
-      });
       await refreshRelayFiles(true);
       if (!isSuccessStatus(result.status)) {
         logDiagnostic("switchRelayProfile.apply_failed", {
@@ -2762,19 +2814,40 @@ export function App() {
           status: result.status,
           message: result.message,
           activeRelayId: selectedSettings.activeRelayId,
+          liveConflict: !!result.liveConflict,
         });
-        showNotice(t("供应商切换"), result.message, result.status);
-        return;
+        // 实时 endpoint 被外部改过（#2666）：不只报错，弹窗让用户选怎么继续。
+        // 这里不能 return：弹窗在 finally 之后，return 会让它永远走不到。
+        if (result.liveConflict && !liveConflictResolution) {
+          liveConflict = result.liveConflict;
+        } else {
+          showNotice(t("供应商切换"), result.message, result.status);
+        }
+      } else {
+        const currentSelected = activeRelayProfile(selectedSettings);
+        logDiagnostic("switchRelayProfile.ok", {
+          targetRelayId: currentSelected.id,
+          status: result.status,
+        });
+        if (liveConflictResolution) showNotice(t("供应商切换"), result.message, result.status);
+        switched = true;
       }
-      const currentSelected = activeRelayProfile(selectedSettings);
-      logDiagnostic("switchRelayProfile.ok", {
-        targetRelayId: currentSelected.id,
-        launchMode: selectedSettings.launchMode,
-        status: result.status,
-      });
     } finally {
       setRelaySwitching(false);
     }
+    const conflict = liveConflict;
+    if (!conflict) return switched;
+    // 从托盘面板发起时主窗口可能是隐藏的：弹窗前先把主窗口叫出来，否则弹窗没人看得见。
+    void invoke("tray_panel_action", { action: "open" }).catch(() => {});
+    const choice = await new Promise<LiveConflictResolution | null>((resolve) => {
+      setLiveConflictDialog({ profileName: conflict.profileName, resolve });
+    });
+    logDiagnostic("switchRelayProfile.live_conflict_choice", {
+      profileId: conflict.profileId,
+      choice: choice ?? "cancel",
+    });
+    if (!choice) return false;
+    return performRelaySwitch(next, previousActiveRelayId, choice);
   };
 
   const snapshotActiveRelayFilesBeforeSwitch = async (
@@ -2789,7 +2862,16 @@ export function App() {
       }),
     );
     if (!result) return next;
+    // endpoint 被外部改过（#2666）：紧接着的切换会弹窗让用户选择，这里不重复提示。
+    if (result.liveConflict) return next;
     const normalized = normalizeSettings(result.settings);
+    // degraded = 后端跳过了回填（例如 live config.toml 有语法错误，issue #618）。
+    // 切换本身照常继续，只是用原配置走；提示一下原因即可，不能按 failed 处理，
+    // 否则会把用户卡在中转态回不去。
+    if (isDegradedStatus(result.status)) {
+      showNotice(t("供应商切换"), result.message, result.status);
+      return normalized;
+    }
     if (!isSuccessStatus(result.status)) {
       showNotice(t("供应商切换"), result.message, result.status);
       return next;
@@ -2812,8 +2894,8 @@ export function App() {
     }
   };
 
-  const showNotice = (title: string, message: string, status?: Status) => {
-    setNotice({ title, message: t(message), status });
+  const showNotice = (title: string, message: string, status?: Status, action?: NoticeAction) => {
+    setNotice({ title, message: t(message), status, action });
   };
 
   const exitManagerApp = async () => {
@@ -2833,33 +2915,91 @@ export function App() {
     showNotice(title, result.message, result.status);
   };
 
+  // 正在处理的快捷面板请求数。轻量模式下主窗口可能是为请求在后台重建的，
+  // 请求没做完时不能释放窗口，否则结果回不去（#2677）。
+  const trayRequestsInFlight = useRef(0);
+  // 主窗口仍隐藏时按轻量模式释放（窗口可见、开关关掉时后端不做任何事）。
+  const releaseMainWindowWhenHidden = () => {
+    if (trayRequestsInFlight.current === 0) void invoke("main_window_release_when_hidden").catch(() => {});
+  };
+
   useEffect(() => {
+    // 工具栏只依赖本地配置，不能排在网络请求之后。
+    // 切换语言会重载窗口，串行等待会让三个 Agent 图标长时间消失。
+    void refreshTools(true);
+    // 本地加载互不依赖，一起发出；设置最先发，要不要自动打开启动引导等它读回来再决定。
+    const settingsLoad = refreshSettings(true);
+    if (setupChecking) {
+      // 本地存储说向导没出现过，不等于真没出现过：设置文件里可能留着记号（#2936）。
+      void resolveSetupAutoOpen(async () => (await settingsLoad)?.managerAgentFocus).then((autoOpen) => {
+        if (autoOpen) {
+          // 第一次启动：打开向导，同时记下它出现过，之后只留侧栏的进度卡。
+          markSetupSeen();
+          setSetupOpen(true);
+          setWizardOpen(true);
+        }
+        setSetupChecking(false);
+      });
+    }
+    const localLoads = Promise.all([
+      settingsLoad,
+      refreshOverview(true),
+      refreshEnvConflicts(true),
+      refreshProviderSyncTargets(true),
+      refreshPendingProviderImport(true),
+      refreshPendingDreamSkinCommunity(),
+      refreshPendingExtensionInstall(),
+      refreshPendingResourceImport(),
+    ]);
     void (async () => {
       const startup = await run(() => call<StartupResult>("startup_options"));
       const handledNavigation = await consumePendingManagerNavigation();
       if (!handledNavigation && startup?.showUpdate) {
-        setRoute("about");
+        setSettingsFocus("app-settings-update");
+        setRoute("settings");
         void checkUpdate(false);
       } else {
         void checkUpdate(true);
       }
-      await refreshOverview(true);
-      if (!handledNavigation) await refreshSettings(true);
-      await refreshRelay(true);
-      await refreshEnvConflicts(true);
-      await refreshProviderSyncTargets(true);
-      await refreshPendingProviderImport(true);
-      await refreshPendingSessionShare(true);
-      await refreshPendingDreamSkinCommunity();
-      await refreshRemotePluginMarketplace(true);
+      await localLoads;
+      // 登录启动或为快捷面板请求在后台重建时窗口是隐藏的：启动流程走完后按轻量模式释放（#2677）。
+      releaseMainWindowWhenHidden();
     })();
+    // 只在挂载时跑一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    // 长期开着管理器也能发现更新；后台检查失败不打扰当前操作。
+    const timer = window.setInterval(() => void checkUpdate(true), UPDATE_CHECK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // 主题卡片的「更多操作」是原生 details 弹层：原生不会因为点了别处就收起，
+  // 会出现多个菜单同时展开。这里统一做外点收起（details 的开关是 DOM 瞬态，不经 React 状态）。
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest("[data-popover-menu]")) return;
+      document.querySelectorAll<HTMLDetailsElement>("details[data-popover-menu][open]").forEach((node) => {
+        node.open = false;
+      });
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, []);
 
   useEffect(() => {
     let disposed = false;
     let stopListening: (() => void) | undefined;
     void listen(MANAGER_NAVIGATION_EVENT, () => {
-      if (!disposed) void consumePendingManagerNavigation();
+      if (disposed) return;
+      void consumeNavigationRef.current();
+      // 窗口被唤起或获得焦点：顺带读一次待确认的网页导入 / 一键换肤。
+      void refreshPendingProviderImport(true);
+      void refreshPendingDreamSkinCommunity();
+      void refreshPendingExtensionInstall();
+      void refreshPendingResourceImport();
     }).then((unlisten) => {
       if (disposed) {
         unlisten();
@@ -2873,42 +3013,102 @@ export function App() {
     };
   }, []);
 
+  // 托盘快捷面板发来的请求：打开某页、启动 / 重启 / 停止 Codex。
+  // 复用主窗口现有流程（校验、冲突弹窗、等待启动结果），做完给面板回一个结果；
+  // 没成功时把主窗口叫出来，失败提示是在主窗口里弹的。
+  // 监听只注册一次，处理函数每次渲染更新到 ref 里，读到的总是最新状态。
+  const trayRequestHandlerRef = useRef<(request: TrayRequest) => Promise<TrayResult>>(async (request) => ({ id: request.id, ok: false }));
+  trayRequestHandlerRef.current = async (request: TrayRequest): Promise<TrayResult> => {
+    const revealMainWindow = () => void invoke("tray_panel_action", { action: "open" }).catch(() => {});
+    if (request.kind === "navigate") {
+      if (request.route === "addDirectProvider") {
+        setAddDirectProviderRequested(true);
+        await switchTool("codex", "relay");
+        return { id: request.id, ok: true };
+      }
+      if (request.route === "sessions" || request.route === "requestLog") setActiveTool("codex");
+      await navigate(request.route);
+      return { id: request.id, ok: true };
+    }
+    const done = request.kind === "launch" ? await launch() : request.kind === "restart" ? await restart() : await stopCodex();
+    if (!done) revealMainWindow();
+    return { id: request.id, ok: done };
+  };
+
   useEffect(() => {
-    if (route !== "settings" || pendingSettingsSection !== "stepwise") return;
-    let secondFrame = 0;
-    const firstFrame = window.requestAnimationFrame(() => {
-      secondFrame = window.requestAnimationFrame(() => {
-        document.getElementById(SETTINGS_STEPWISE_SECTION_ID)?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen<unknown>(TRAY_REQUEST_EVENT, (event) => {
+      const request = parseTrayRequest(event.payload);
+      if (disposed || !request) return;
+      trayRequestsInFlight.current += 1;
+      void trayRequestHandlerRef.current(request)
+        .catch((error): TrayResult => ({ id: request.id, ok: false, message: stringifyError(error) }))
+        .then((result) => emit(TRAY_RESULT_EVENT, result))
+        .catch(() => {})
+        .finally(() => {
+          trayRequestsInFlight.current -= 1;
+          // 做完仍隐藏就再释放；要显示主窗口的情况（失败、打开某页）后端会取消这次释放。
+          releaseMainWindowWhenHidden();
         });
-        setPendingSettingsSection(null);
-      });
+    }).then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        stopListening = unlisten;
+        // 告诉后端监听已就绪：轻量模式下快捷面板会等这个信号再把请求发过来（#2677）。
+        void emit(MAIN_WINDOW_READY_EVENT).catch(() => {});
+      }
     });
     return () => {
-      window.cancelAnimationFrame(firstFrame);
-      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+      disposed = true;
+      stopListening?.();
     };
-  }, [pendingSettingsSection, route]);
+  }, []);
+
+  useEffect(() => {
+    if (route !== "sessions") return;
+    let disposed = false;
+    void call<CommandResult<ProviderSyncPayload>>("load_provider_sync_recovery").then((result) => {
+      if (disposed || !result.recoveryJournalPath) return;
+      setProviderSyncProgress((current) => current.active ? current : ({ active: false, percent: 0, message: result.message, result }));
+    }).catch(() => {});
+    return () => { disposed = true; };
+  }, [route, recoveryRefreshRequest]);
+
+  // 会话页的索引修复报告、多开页的实例列表：只在对应页面、窗口可见时轮询，数据没变不重渲染。
+  usePolling(() => refreshSessionIndexRepairReport(() => routeRef.current === "sessions"), 15_000, { enabled: route === "sessions" });
+  usePolling(() => refreshMultiLaunchInstances(true), 3_000, { enabled: route === "multiLaunch" });
 
   useEffect(() => {
     if (getLanguage() === "en") {
       void invoke("update_tray_labels", {
         showLabel: "Show window",
-        applySkinLabel: "Apply Dream Skin",
         quitLabel: "Quit",
-        windowTitle: "Codex++ Manager",
+        windowTitle: "Codex++",
       });
     }
   }, []);
 
+  // 网页导入 / 一键换肤链接存下后后端发事件（macOS「打开 URL」）；Windows 由新进程存好后唤起本窗口，
+  // 窗口获得焦点时后端发导航事件（见上面的监听），两种情况都在这里读一次，不再定时轮询磁盘。
   useEffect(() => {
-    const timer = window.setInterval(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen(PENDING_IMPORT_CHANGED_EVENT, () => {
+      if (disposed) return;
       void refreshPendingProviderImport(true);
-      void refreshPendingSessionShare(true);
       void refreshPendingDreamSkinCommunity();
-    }, 1200);
-    return () => window.clearInterval(timer);
+      void refreshPendingExtensionInstall();
+      void refreshPendingResourceImport();
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stopListening = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -2942,17 +3142,98 @@ export function App() {
     };
   }, [weixinQr?.qrStatus, weixinQr?.qrContent]);
 
-  useEffect(() => {
-    if (route !== "weixin") return;
-    const timer = window.setInterval(() => void refreshWeixinStatus(true), 2_000);
-    return () => window.clearInterval(timer);
-  }, [route]);
+  // 微信页轮询连接状态：静默读，失败不弹提示（等下一轮），状态没变不重渲染。
+  usePolling(async () => {
+    const result = await invoke<WeixinConnectStatusResult>("weixin_connect_status");
+    setWeixinStatus((previous) => keepIfSame(previous, result));
+  }, 2_000, { enabled: route === "weixin", immediate: false });
+
+  useEffect(() => watchSystemTheme(setSystemDark), []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    document.documentElement.classList.toggle("light", theme === "light");
-    window.localStorage.setItem("codex-plus-theme", theme);
+    applyResolvedTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    storeThemePreference(themePreference);
+  }, [themePreference]);
+
+  useEffect(() => {
+    // 来回切窗口时每次聚焦都会触发：5 秒内只刷新一次概览。
+    let lastRefreshAt = 0;
+    const refresh = () => {
+      const now = Date.now();
+      if (now - lastRefreshAt < FOCUS_REFRESH_MIN_INTERVAL_MS) return;
+      lastRefreshAt = now;
+      void refreshOverview(true);
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+
+  // 侧栏保存与热重载可能紧接着完成；只读最后一次，不覆盖管理器里的其它编辑。
+  useEffect(() => {
+    let timer: number | undefined;
+    const listener = listen("codex-plus-user-scripts-changed", () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshUserScriptInventory(true), 80);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      void listener.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  // 网关改了 Codex 的直连设置（接入 / 断开网关），或在 Codex 设置页改了开关：
+  // 重新读取并把尚未保存的编辑叠上去，免得用旧设置整份写回或撞上 revision 冲突。
+  useEffect(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    const syncExternalSettings = async () => {
+      let result: SettingsResult;
+      try {
+        result = await call<SettingsResult>("load_settings");
+      } catch {
+        return;
+      }
+      if (disposed || !isSuccessStatus(result.status)) return;
+      const previous = settingsRef.current?.settings;
+      const latest = normalizeSettings(result.settings);
+      setSettings(result);
+      setSettingsForm((current) => (previous
+        ? rebaseSettingsEdits(normalizeSettings(current), normalizeSettings(previous), latest)
+        : latest));
+    };
+    void listen("codex-plus-settings-changed", () => {
+      if (!disposed) void syncExternalSettings();
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else stopListening = unlisten;
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let stopListening: (() => void) | undefined;
+    void listen("runtime-health-changed", () => {
+      if (!disposed) void refreshOverview(true);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else {
+        stopListening = unlisten;
+        // 先订阅再读取，覆盖后台恢复早于监听安装完成的情况。
+        void refreshOverview(true);
+      }
+    });
+    return () => {
+      disposed = true;
+      stopListening?.();
+    };
+  }, []);
 
   const saveCodexAppPath = async (appPath: string) => {
     const next = { ...settingsForm, codexAppPath: appPath };
@@ -2967,96 +3248,66 @@ export function App() {
     return result;
   };
 
-  const persistDreamSkinSettings = async (next: BackendSettings) => {
-    const normalized = normalizeSettings(next);
-    const result = await run(() => call<SettingsResult>("save_settings", { settings: normalized }));
-    if (!result) return null;
-    setSettings(result);
-    setSettingsForm(normalizeSettings(result.settings));
-    if (!isSuccessStatus(result.status)) {
-      showNotice(t("皮肤管理"), result.message, result.status);
-      return null;
-    }
-    return result;
-  };
-
+  /// 皮肤急救入口：关掉皮肤并恢复 Codex 原始外观；命令只记为待应用，重启 Codex 后完整生效（提示文案来自命令结果）。
   const restoreDreamSkin = async () => {
-    const currentTheme = pendingDreamSkinRestart
-      ? {
-          key: pendingDreamSkinRestart.currentThemeKey,
-          name: pendingDreamSkinRestart.currentThemeName,
-        }
-      : dreamSkinLibrary?.themes.find((item) => item.active) ?? null;
     const result = await run(() => call<DreamSkinRuntimeResult>("restore_dream_skin", dreamSkinRequest()));
     if (!result) return;
-    setDreamSkinStatus(result);
     await refreshSettings(true);
     showResultNotice(t("皮肤管理"), result);
-    if (isSuccessStatus(result.status)) {
-      setPendingDreamSkinRestart({
-        currentThemeKey: currentTheme?.key ?? null,
-        currentThemeName: currentTheme?.name ?? t("当前皮肤"),
-        pendingThemeKey: "codex-original-appearance",
-        pendingThemeName: t("Codex 原始外观"),
-      });
-    }
+    if (isSuccessStatus(result.status)) setDreamSkinRestartPending(true);
   };
 
-  const verifyDreamSkin = async (withScreenshot: boolean) => {
-    let screenshotPath: string | undefined;
-    if (withScreenshot) {
-      try {
-        const selected = await saveDialog({
-          title: t("保存 Dream Skin 截图"),
-          defaultPath: "codex-dream-skin-verification.png",
-          filters: [{ name: "PNG", extensions: ["png"] }],
-        });
-        if (!selected) return;
-        screenshotPath = selected;
-      } catch (error) {
-        showNotice(t("保存截图"), tf("打开选择器失败：{0}", [stringifyError(error)]), "failed");
-        return;
-      }
-    }
-    const result = await run(() =>
-      call<DreamSkinVerificationResult>("verify_dream_skin", dreamSkinRequest(screenshotPath)),
-    );
-    if (!result) return;
-    setDreamSkinVerification(result);
-    showResultNotice(withScreenshot ? t("保存截图") : t("实机验证"), result);
-    await refreshDreamSkinStatus(true);
-  };
-
-  const actions = useMemo(
-    () => ({
+  // 页面拿到的操作：方法引用整个生命周期不变、调用时总读最新 state（以前是依赖列表很长的 useMemo，
+  // 漏了 relaySwitching 等值，切换供应商期间按钮仍可点）；会变的数据单独列出，变了才换新对象。
+  const actionCallbacks = useStableCallbacks({
       refreshCurrent: () => navigate(route),
       launch,
+      launchMultiInstance,
+      refreshMultiLaunchInstances,
+      restartMultiLaunchInstance,
+      stopMultiLaunchInstance,
       restart,
-      repairPluginMarketplace,
-      refreshRemotePluginMarketplace,
-      repairRemotePluginMarketplace,
-      installEntrypoints,
-      uninstallEntrypoints,
+      stopCodex,
       repairShortcuts,
       checkUpdate,
       performUpdate,
       saveSettings,
       saveSettingsValue,
+      autoSaveSettings,
+      previewSettingsForm: (next: BackendSettings) => setSettingsForm(normalizeSettings(next)),
       refreshSettings,
       resetSettings,
-      resetImageOverlaySettings,
+      exportSettings,
+      importSettings,
+      chooseSettingsPath,
+      resetSettingsPath,
       chooseCodexAppPath: async (mode: "folder" | "file") => {
         let selected: unknown;
         try {
+          const fileDialogOptions = enhancementPlatform === "windows"
+            ? {
+                directory: false,
+                multiple: false,
+                title: t("选择 Codex.exe"),
+                filters: [{ name: t("Codex 应用"), extensions: ["exe"] }],
+              }
+            : enhancementPlatform === "macos"
+              ? {
+                  directory: false,
+                  multiple: false,
+                  title: t("选择 Codex.app"),
+                  filters: [{ name: t("Codex 应用"), extensions: ["app"] }],
+                }
+              : {
+                  // Linux 下可执行文件通常无后缀（如 /usr/lib/chatgpt/ChatGPT、~/.nix-profile/bin/chatgpt），不设扩展名过滤（#3557）。
+                  directory: false,
+                  multiple: false,
+                  title: t("选择可执行文件"),
+                };
           selected = await open(
             mode === "folder"
               ? { directory: true, multiple: false, title: t("选择 Codex 应用目录") }
-              : {
-                  directory: false,
-                  multiple: false,
-                  title: t("选择 Codex.exe 或 Codex.app"),
-                  filters: [{ name: t("Codex 应用"), extensions: ["exe", "app"] }],
-                },
+              : fileDialogOptions,
           );
         } catch (error) {
           // Surface plugin failures (e.g. missing capability permission) so the
@@ -3083,73 +3334,7 @@ export function App() {
           await refreshOverview(true);
         }
       },
-      chooseImageOverlayPath: async () => {
-        let selected: unknown;
-        try {
-          selected = await open({
-            directory: false,
-            multiple: false,
-            title: t("选择覆盖图片"),
-            filters: [{ name: t("图片"), extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
-          });
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          showNotice(t("图片覆盖层"), tf("打开选择器失败：{0}", [message]), "failed");
-          return;
-        }
-        if (typeof selected === "string" && selected.trim()) {
-          setSettingsForm((current) => ({
-            ...current,
-            codexAppImageOverlayEnabled: true,
-            codexAppImageOverlayPath: selected.trim(),
-          }));
-        }
-      },
-      chooseDreamSkinImagePath: chooseDreamSkinDraftImage,
-      resetDreamSkinImage: async () => runAfterDreamSkinDraftGuard(() => {
-        setDreamSkinThemeDraft((current) => current ? { ...current, imagePath: "" } : current);
-      }),
-      resetDreamSkinTheme: async () => runAfterDreamSkinDraftGuard(() => {
-        setDreamSkinThemeDraft((current) => {
-          if (!current) return current;
-          if (isWindowsPlatform) {
-            const config = { ...current.config };
-            delete config.colors;
-            delete config.palette;
-            return { ...current, config };
-          }
-          const defaults = defaultDreamSkinTheme();
-          return {
-            ...current,
-            config: current.builtin
-              ? defaults
-              : { ...defaults, id: current.config.id, name: current.config.name },
-            imagePath: "",
-          };
-        });
-      }),
-      refreshDreamSkinLibrary,
-      refreshDreamSkinMarket,
-      refreshDreamSkinCommunity,
-      installDreamSkinMarketTheme,
-      installDreamSkinCommunityTheme,
-      importDreamSkinThemePackage,
-      createDreamSkinTheme: async () => runAfterDreamSkinDraftGuard(() => void createDreamSkinTheme()),
-      saveDreamSkinTheme: saveDreamSkinThemeDraft,
-      selectDreamSkinTheme,
-      renameDreamSkinTheme,
-      deleteDreamSkinTheme: async (item: DreamSkinThemeSummary) => {
-        if (item.key === selectedDreamSkinTheme && dreamSkinDraftDirty) {
-          runAfterDreamSkinDraftGuard(() => void deleteDreamSkinTheme(item));
-          return;
-        }
-        await deleteDreamSkinTheme(item);
-      },
-      activateDreamSkinTheme,
-      refreshDreamSkinStatus,
       restoreDreamSkin,
-      verifyDreamSkin: () => verifyDreamSkin(false),
-      saveDreamSkinScreenshot: () => verifyDreamSkin(true),
       saveManualCodexAppPath: async () => {
         const appPath = launchForm.appPath.trim();
         if (!appPath) {
@@ -3162,205 +3347,933 @@ export function App() {
         }
       },
       syncProvidersNow,
+      recoverProviderSync,
+      repairSessionIndex,
       refreshProviderSyncTargets,
       setProviderSyncTarget: (provider: string) => {
         setSelectedProviderSyncTarget(provider);
       },
-      setLaunchMode: async (launchMode: LaunchMode) => {
-        await saveLaunchMode(launchMode);
-      },
-      refreshRelay,
       refreshRelayFiles,
       refreshEnvConflicts,
       refreshRelayEnvironment,
       removeEnvConflicts,
       refreshCcsProviders,
       importCcsProviders,
+      importMagpieProviders,
       refreshLiveContextEntries,
       syncLiveContextEntries,
       refreshScriptMarket,
       refreshUserScriptInventory,
+      reloadUserScripts: async () => { await reloadUserScripts(); },
       installMarketScript,
+      setUserScriptsEnabled,
+      setUserScriptsSkipNextStart,
       setUserScriptEnabled,
+      setExtensionConfig,
+      // 定义在下面（依赖拓展页面列表）：包一层，调用时才取。
+      navigateFromExtension: (target: string) => navigateFromExtension(target),
+      showExtensionNotice,
       deleteUserScript,
       refreshLocalSessions,
-      importLocalSession,
-      importSessionUrl,
-      sessionShareUrl,
-      setSessionShareUrl,
+      listProjectSessions,
       deleteLocalSession,
       deleteLocalSessions,
-      refreshZedRemoteProjects,
-      openZedRemoteProject,
-      forgetZedRemoteProject,
+      archiveLocalSessions,
       openExternalUrl,
       applyRelayInjection,
       applyPureApiInjection,
       clearRelayInjection,
       saveRelayFile,
-      upsertContextEntry,
-      deleteContextEntry,
+      applyContextEntry,
       previewMcpServersJson,
       importMcpServersJson,
       extractRelayCommonConfig,
       testRelayProfile,
       diagnoseRelayProfile,
-      testStepwiseSettings,
       fetchRelayProfileModels,
-      fetchSub2ApiBilling,
       switchRelayProfile,
-      relaySwitching,
       switchOfficialMode,
       switchPureApiMode,
       refreshLogs,
       clearLogs,
+      revealDiagnosticLog,
       refreshDiagnostics,
       showMessage: async (title: string, message: string, status?: Status) => showNotice(title, message, status),
       copyLogs: () => copyText(logs?.text ?? "", t("日志已复制。")),
       copyDiagnostics: () => copyText(diagnostics?.report ?? "", t("诊断报告已复制。")),
-      goLogs: () => navigate("about"),
+      goLogs: () => { setSettingsFocus("app-settings-logs"); return navigate("settings"); },
       checkHealth: async () => {
-        await refreshOverview(true);
-        await refreshRelay(true);
-        await refreshWatcher(true);
+        await Promise.all([refreshOverview(true), refreshWatcher(true)]);
         showNotice(t("检查完成"), t("已刷新 Codex 应用、入口和 Watcher 状态。"), "ok");
       },
-      installWatcher: () => watcherAction("install_watcher"),
-      uninstallWatcher: () => watcherAction("uninstall_watcher"),
-      enableWatcher: () => watcherAction("enable_watcher"),
-      disableWatcher: () => watcherAction("disable_watcher"),
-      toggleTheme: () => setTheme((current) => (current === "dark" ? "light" : "dark")),
+      setWatcherEnabled,
+      setWatcherStartMinimized,
+      setWatcherStartCodex,
+      setWatcherStartCodexOnOpen,
+      setAutoTakeover,
+      refreshAutoTakeover: () => refreshAutoTakeover(false),
+      takeOverNow: () => runAutoTakeoverCommand("take_over_codex_now"),
+      pauseAutoTakeover: () => runAutoTakeoverCommand("pause_auto_takeover_for_instance"),
+      toggleTheme: () => setThemePreference(toggledThemePreference(theme)),
+      setThemePreference,
+  });
+  const actions: Actions = useMemo(
+    () => ({
+      ...actionCallbacks,
+      multiLaunchPending,
+      multiLaunchInstances,
+      multiLaunchInstancesLoading,
+      multiLaunchActionPending,
+      relaySwitching,
     }),
-    [route, launchForm, settingsForm, settings, overview, removeOwnedData, update, updateInstallProgress.active, logs, diagnostics, theme, relayFiles, localSessions, sessionShareUrl, importSessionUrl, zedRemoteProjects, selectedProviderSyncTarget, envConflicts, relayEnvironment, ccsProviders, dreamSkinLibrary, dreamSkinMarket, dreamSkinCommunity, selectedDreamSkinTheme, savedDreamSkinThemeDraft, dreamSkinThemeDraft, dreamSkinDraftDirty, pendingDreamSkinRestart],
+    [actionCallbacks, multiLaunchPending, multiLaunchInstances, multiLaunchInstancesLoading, multiLaunchActionPending, relaySwitching],
   );
-  const hasUpdate = update?.updateAvailable === true;
+  // 拓展贡献的管理器页面：侧栏入口与对内置页面的顶替（见 extension-manager-pages.ts）。
+  const extensionPages = useMemo(() => managerExtensionPages(settings?.user_scripts), [settings?.user_scripts]);
+  const pageOverrides = useMemo(() => managerPageOverrides(extensionPages), [extensionPages]);
+  // 两个拓展顶替同一页时先声明的生效：后者在本地拓展行上提示「顶替未生效」。
+  const pageOverrideConflicts = useMemo(() => managerPageOverrideConflicts(extensionPages), [extensionPages]);
+  const openExtensionPage = (key: string) => {
+    setExtensionPageKey(key);
+    void navigate("extension");
+  };
+  /** 拓展页面里 codexPlusManager.navigate(target)：内置页面的路由 id，或 ext:<拓展 key>。 */
+  const navigateFromExtension = (target: string): boolean => {
+    if (target.startsWith("ext:")) {
+      const key = target.slice(4);
+      if (!extensionPages.some((page) => page.key === key)) return false;
+      openExtensionPage(key);
+      return true;
+    }
+    // 旧 id（about、maintenance…）照样接受，由 navigate 换成现在的页面。
+    const next = isRouteAlias(target) ? target : isKnownRoute(target) ? target : null;
+    if (!next || next === "extension") return false;
+    void navigate(next);
+    return true;
+  };
+  useEffect(() => {
+    if (settingsFocus) setSettingsSections(settingsSectionsFor(settingsFocus));
+  }, [settingsFocus]);
+  // 「日志与诊断」分类显示时才读日志和诊断报告（诊断在后端还要再读一遍概览）。
+  const settingsLogsShown = route === "settings" && settingsSections.includes("app-settings-logs");
+  useEffect(() => {
+    if (!settingsLogsShown) return;
+    void refreshLogs(true);
+    void refreshDiagnostics("silent");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsLogsShown]);
+  useEffect(() => {
+    if (!settingsModeRoutes.has(route)) lastMainRoute.current = route;
+  }, [route]);
+  const activeExtensionPage = route === "extension" ? extensionPages.find((page) => page.key === extensionPageKey) ?? null : null;
+  const overridingPage = route !== "extension" && !builtinPagesShown.has(route) ? pageOverrides[route] ?? null : null;
+  const shownExtensionPage = activeExtensionPage ?? overridingPage;
+  const renderExtensionPage = (page: ManagerExtensionPage) => {
+    const script = settings?.user_scripts?.scripts?.find((item) => item.key === page.key);
+    return (
+      <ExtensionManagerPanel
+        key={page.key}
+        scriptKey={page.key}
+        config={script?.package?.config ?? {}}
+        onSaveConfig={(values) => actions.setExtensionConfig(page.key, values, { merge: true })}
+        onToast={(message) => actions.showExtensionNotice(page.title, message)}
+        dataSources={page.data}
+        onNavigate={navigateFromExtension}
+        fullPage
+      />
+    );
+  };
+  // 被顶替的页面：上方说明由哪个拓展提供，可以切回内置页面；切回后也能再换回拓展页面。
+  const extensionPageView = shownExtensionPage ? (
+    <div className="extension-page-host">
+      {overridingPage ? (
+        <div className="extension-page-banner">
+          <span>{tf("此页由拓展「{0}」提供", [overridingPage.title])}</span>
+          <Button size="sm" variant="ghost" onClick={() => setBuiltinPagesShown((current) => new Set(current).add(route))}>{t("查看内置页面")}</Button>
+        </div>
+      ) : null}
+      {renderExtensionPage(shownExtensionPage)}
+    </div>
+  ) : route === "extension" ? (
+    <div className="empty">{t("这个拓展页面已经停用或不存在。")}</div>
+  ) : null;
+  const restorableOverride = route !== "extension" && builtinPagesShown.has(route) ? pageOverrides[route] ?? null : null;
+  const isGlobalPage = globalNavigationRoutes.includes(route);
+  const isManagementScreen = route === "relay" || route === "multiLaunch" || route === "sessions" || route === "context" || route === "skills" || route === "prompts";
+  const codexAppRunning = overview?.runtime_health?.codex_app?.status === "running";
+  // Codex 可能在它自己的窗口里被退出，既不经过 Codex++ 也不触发窗口聚焦（#2778）。
+  // 窗口可见时每 5 秒只查一次进程是否还在，和当前显示不一致再完整刷新概览；隐藏到托盘时彻底停掉定时器（#3623）。
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const probe = () => {
+      if (disposed || !isWindowVisible()) return;
+      void invoke<boolean | null>("codex_app_running")
+        .then((running) => {
+          if (!disposed && typeof running === "boolean" && running !== codexAppRunning) void refreshOverview(true);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!disposed) schedule();
+        });
+    };
+    const schedule = () => {
+      clearTimer();
+      if (disposed || !isWindowVisible()) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        probe();
+      }, codexRunningPollMs);
+    };
+    const unsubscribe = subscribeWindowVisibility((visible) => {
+      if (visible) {
+        clearTimer();
+        probe();
+      } else {
+        clearTimer();
+      }
+    });
+    schedule();
+    return () => {
+      disposed = true;
+      clearTimer();
+      unsubscribe();
+    };
+  }, [codexAppRunning]);
+  /**
+   * 「连接与供应商」页的「经网关」：和「Agent 接入」页打开 Codex 开关同一条命令（save_gateway_binding），
+   * 沿用上次的接入设置（默认模型等）；共享供应商是空的或模型不在池里时说明原因并带去对应页面。
+   * 切回直连走「断开并还原」（先预览再确认），见 legacyDisconnectOpen。
+   */
+  const [codexConnecting, setCodexConnecting] = useState(false);
+  const connectCodexGateway = async (model?: string) => {
+    if (codexConnecting) return;
+    setCodexConnecting(true);
+    try {
+      const loaded = await invoke<GatewayResult>("load_gateway");
+      const payload = loaded.gateway && Array.isArray(loaded.pool) ? (loaded as GatewayPayload) : null;
+      const previous = payload?.gateway.bindings?.codex;
+      // 在列表里点了某个共享供应商的「使用」：默认模型换成它的；其余接入设置沿用上次的。
+      const draft = { ...draftFromBinding(previous), ...(model ? { model } : {}) };
+      const issue = validateDraft(draft, payload);
+      if (issue) {
+        const emptyPool = issue.includes("共享供应商是空的");
+        await showNotice(
+          t("切换到本地服务"),
+          emptyPool ? t("还没有可用于聚合的供应商，先在这里点「添加供应商」添加一家。") : t(issue),
+          emptyPool ? "warning" : "failed",
+        );
+        void navigate(emptyPool ? "relay" : "gateway");
+        return;
+      }
+      const result = await invoke<GatewayResult>("save_gateway_binding", { agent: "codex", binding: { ...bindingFromDraft(draft, previous), enabled: true }, reconnect: true });
+      publishGatewayPayload(result);
+      await refreshSettings(true);
+      await showNotice(t("切换到本地服务"), result.message, isSuccessStatus(result.status as Status) ? "ok" : "failed");
+    } catch (error) {
+      await showNotice(t("切换到本地服务"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  /** 断开本地服务后切到列表里点的那个直连供应商（断开时已切回接入前的那个，是它就不再切）。 */
+  const switchAfterDisconnect = async () => {
+    const target = legacyDisconnectThen.current;
+    legacyDisconnectThen.current = null;
+    if (!target) return;
+    try {
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) return;
+      const current = normalizeSettings(fresh.settings);
+      if (current.activeRelayId === target || !current.relayProfiles.some((profile) => profile.id === target)) return;
+      await switchRelayProfile(syncLegacyRelayFields({ ...current, activeRelayId: target }), current.activeRelayId);
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    }
+  };
+  /** 聚合模式下点了直连列表里某家的「使用」：自动完成安全断开并切换到所选直连供应商，不弹断开确认框。 */
+  const switchDirectFromGateway = async (target: string) => {
+    if (codexConnecting || relaySwitching) return;
+    setCodexConnecting(true);
+    try {
+      const previewRes = await invoke<{ status: string; message: string; preview?: { previewToken?: string; canDisconnect?: boolean; fullSwitch?: { relayId: string } | null } }>(
+        "preview_gateway_disconnect",
+        { agent: "codex" },
+      );
+      const preview = previewRes.preview;
+      const token = preview?.previewToken?.trim() ?? "";
+      if (!isSuccessStatus(previewRes.status as Status) || !preview || !token || (!preview.canDisconnect && !preview.fullSwitch)) {
+        // 极端情况无法自动断开时，退回预览对话框展示原因。
+        legacyDisconnectThen.current = target;
+        setLegacyDisconnectOpen(true);
+        return;
+      }
+      const command = preview.canDisconnect ? "disable_gateway_binding" : "disable_gateway_binding_full_switch";
+      const disconnectRes = await invoke<GatewayResult>(command, { agent: "codex", previewToken: token });
+      publishGatewayPayload(disconnectRes);
+      if (!isSuccessStatus(disconnectRes.status as Status)) {
+        await showNotice(t("切换供应商"), disconnectRes.message, "failed");
+        return;
+      }
+      await refreshSettings(true);
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) {
+        await showNotice(t("切换供应商"), disconnectRes.message, "ok");
+        return;
+      }
+      const current = normalizeSettings(fresh.settings);
+      if (current.activeRelayId === target) {
+        const chosen = current.relayProfiles.find((profile) => profile.id === target);
+        await showNotice(t("切换供应商"), chosen?.name ? tf("已切换到「{0}」", [chosen.name]) : disconnectRes.message, "ok");
+        return;
+      }
+      if (current.relayProfiles.some((profile) => profile.id === target)) {
+        await switchRelayProfile(syncLegacyRelayFields({ ...current, activeRelayId: target }), current.activeRelayId);
+      }
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  /** 直连模式下点击某个 ChatGPT 账号的「使用」：必要时先自动断开本地服务，再切到官方直连并写入该账号登录态。 */
+  const switchChatgptDirect = async (accountRef: string, accountName: string) => {
+    if (codexConnecting || relaySwitching) return;
+    setCodexConnecting(true);
+    try {
+      const normalizedBefore = normalizeSettings(settingsForm);
+      if (normalizedBefore.activeRelayId === CODEX_GATEWAY_RELAY_ID) {
+        type DisconnectPreviewResponse = {
+          status: string;
+          message: string;
+          preview?: {
+            previewToken?: string;
+            canDisconnect?: boolean;
+            needsDirectProvider?: boolean;
+            fullSwitch?: { relayId: string } | null;
+          };
+        };
+        let previewRes = await invoke<DisconnectPreviewResponse>(
+          "preview_gateway_disconnect",
+          { agent: "codex" },
+        );
+        // 聚合模式下如果没有别的直连供应商，先补建一个 OpenAI Official 直连配置，再重新预演断开（#3475）。
+        if (
+          isSuccessStatus(previewRes.status as Status)
+          && previewRes.preview
+          && !previewRes.preview.canDisconnect
+          && !previewRes.preview.fullSwitch
+          && previewRes.preview.needsDirectProvider
+        ) {
+          const freshBefore = await invoke<SettingsResult>("load_settings");
+          if (isSuccessStatus(freshBefore.status)) {
+            const currentBefore = normalizeSettings(freshBefore.settings);
+            const hasOfficial = currentBefore.relayProfiles.some(
+              (profile) => profile.relayMode === "official" && !profile.officialMixApiKey,
+            );
+            if (!hasOfficial) {
+              const officialDraft = {
+                ...createRelayProfile(currentBefore),
+                name: "OpenAI Official",
+                relayMode: "official" as const,
+                officialMixApiKey: false,
+                protocol: "responses" as const,
+                baseUrl: "",
+                upstreamBaseUrl: "",
+                apiKey: "",
+                configContents: "",
+                authContents: "",
+              };
+              const savedOfficial = await invoke<SettingsResult>("save_settings", {
+                settings: syncLegacyRelayFields({
+                  ...currentBefore,
+                  relayProfiles: [...currentBefore.relayProfiles, officialDraft],
+                }),
+                expectedRevision: currentBefore.revision,
+              });
+              if (isSuccessStatus(savedOfficial.status)) {
+                previewRes = await invoke<DisconnectPreviewResponse>(
+                  "preview_gateway_disconnect",
+                  { agent: "codex" },
+                );
+              }
+            }
+          }
+        }
+        const preview = previewRes.preview;
+        const token = preview?.previewToken?.trim() ?? "";
+        if (!isSuccessStatus(previewRes.status as Status) || !preview || !token || (!preview.canDisconnect && !preview.fullSwitch)) {
+          setLegacyDisconnectOpen(true);
+          return;
+        }
+        const command = preview.canDisconnect ? "disable_gateway_binding" : "disable_gateway_binding_full_switch";
+        const disconnectRes = await invoke<GatewayResult>(command, { agent: "codex", previewToken: token });
+        publishGatewayPayload(disconnectRes);
+        if (!isSuccessStatus(disconnectRes.status as Status)) {
+          await showNotice(t("切换供应商"), disconnectRes.message, "failed");
+          return;
+        }
+      }
+      const fresh = await invoke<SettingsResult>("load_settings");
+      if (!isSuccessStatus(fresh.status)) {
+        await showNotice(t("切换供应商"), fresh.message, "failed");
+        return;
+      }
+      const current = normalizeSettings(fresh.settings);
+      let official = current.relayProfiles.find((profile) => profile.relayMode === "official" && !profile.officialMixApiKey) ?? null;
+      let nextProfiles = current.relayProfiles;
+      let createdOfficial = false;
+      if (!official) {
+        official = {
+          ...createRelayProfile(current),
+          name: "OpenAI Official",
+          relayMode: "official",
+          officialMixApiKey: false,
+          protocol: "responses",
+          baseUrl: "",
+          upstreamBaseUrl: "",
+          apiKey: "",
+          configContents: "",
+          authContents: "",
+        };
+        nextProfiles = [...current.relayProfiles, official];
+        createdOfficial = true;
+      }
+      if (createdOfficial || current.activeRelayId !== official.id) {
+        const switched = await switchRelayProfile(
+          syncLegacyRelayFields({ ...current, relayProfiles: nextProfiles, activeRelayId: official.id }),
+          current.activeRelayId,
+        );
+        if (!switched) return;
+      }
+      const identityRes = await invoke<NativeAuthResult>("set_codex_login_identity", { kind: "account", accountRef });
+      if (identityRes.status !== "ok") {
+        await showNotice(t("切换供应商"), identityRes.message, "failed");
+        return;
+      }
+      await refreshSettings(true);
+      await showNotice(t("切换供应商"), tf("已切换到「{0}」（官方直连），重启 Codex 后生效。", [maskAccountName(accountName)]), "ok");
+    } catch (error) {
+      await showNotice(t("切换供应商"), stringifyError(error), "failed");
+    } finally {
+      setCodexConnecting(false);
+    }
+  };
+  // 「启动 / 重启 Codex」：Codex 页面的顶栏按钮和侧栏播放键共用一份状态，都走 actions.launch / actions.restart。
+  const codexToolEntry = toolEntries.find((entry) => entry.id === "codex");
+  const codexLaunch: CodexLaunchState = {
+    running: codexAppRunning,
+    busy: launchPending,
+    unavailableReason: overview?.codex_app?.status === "missing"
+      ? t("没有找到 Codex 应用，请先安装 Codex")
+      : codexToolEntry && !codexToolEntry.switchable
+        ? t("Codex 暂未接入，无法从这里启动")
+        : null,
+    onLaunch: () => void actions.launch(),
+    onRestart: () => void actions.restart(),
+  };
+  // 侧栏 Codex 行和「Agent 接入」里的 Codex 行共用这一份运行时对象：两边都是启动 / 停止同一个进程。
+  const codexRun = {
+    running: codexAppRunning,
+    unattached: Boolean(overview?.runtime_health?.codex_unattached),
+    busy: launchPending,
+    unavailableReason: codexLaunch.unavailableReason,
+    onStart: codexLaunch.onLaunch,
+    onStop: () => void actions.stopCodex(),
+    onRestart: () => void actions.restart(),
+  };
+  /**
+   * 侧栏 Claude 行的播放键。读一次 claude_local_status（进程 + 证书探测，比较重，不做轮询），
+   * 动作成功后再读一次；失败交给现有的 notice 机制提示。
+   */
+  const refreshClaudeLocalRun = async () => {
+    try {
+      const result = await invoke<CommandResult<ClaudeLocalStatus>>("claude_local_status");
+      if (result.status !== "ok") return;
+      claudeLocalMemo.status = result;
+      setClaudeLocalRun(result);
+    } catch {
+      // 读不到就保持上次状态：按钮照常可点，真正的失败由动作本身报出来。
+    }
+  };
+  const claudeLocalRunAction = async (action: "launch" | "stop") => {
+    if (claudeLocalRunBusy) return;
+    setClaudeLocalRunBusy(true);
+    try {
+      const result = await invoke<CommandResult<ClaudeLocalStatus>>("claude_local_action", { action });
+      if (result.status === "ok") {
+        claudeLocalMemo.status = result;
+        setClaudeLocalRun(result);
+      } else {
+        await actions.showMessage(t("Claude 本地模式"), result.message, "failed");
+        await refreshClaudeLocalRun();
+      }
+    } catch (error) {
+      await actions.showMessage(t("Claude 本地模式"), stringifyError(error), "failed");
+    } finally {
+      setClaudeLocalRunBusy(false);
+    }
+  };
+  useEffect(() => {
+    void refreshClaudeLocalRun();
+    // 只在 App 挂载时探测一次；Claude 本地模式的状态变化由动作和页面自己维护。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const claudeRunStatus = claudeLocalRun?.status === "ok" ? claudeLocalRun : null;
+  /** 代理活着，或者 Claude 还挂在我们的代理端口上：两种情况都算「在跑」，按钮该是停止。 */
+  const claudeAttached = Boolean(claudeRunStatus?.running || claudeRunStatus?.localProcess);
+  const claudeRun = {
+    running: claudeAttached,
+    busy: claudeLocalRunBusy,
+    unavailableReason: !claudeRunStatus
+      ? null
+      : !claudeRunStatus.supported
+        ? t("未检测到支持的 Claude Desktop")
+        : claudeRunStatus.claudeRunning && !claudeAttached
+          ? t("Claude 正在运行，请先完全退出，再从 Codex++ 启动")
+          : claudeRunStatus.config?.enabled && !claudeRunStatus.nodeAvailable
+            ? t("缺少 Node.js，无法启动本地服务")
+            : null,
+    onStart: () => void claudeLocalRunAction("launch"),
+    onStop: () => void claudeLocalRunAction("stop"),
+  };
+  // Codex 专属页面提供启动入口。
+  const onCodexPage = routeTool(route) === "codex";
+  const activeToolName = toolEntries.find((entry) => entry.id === activeTool)?.name ?? t("当前 Agent");
+  // MCP 页的条目：设置里的条目叠上 live config.toml 的启停状态。只在两者变化时重算，免得每次渲染都给 McpPage 一个新数组。
+  const mcpPageEntries = useMemo(() => {
+    const entries = contextEntriesWithLiveEntries(settingsForm, liveContextEntries);
+    return contextEntriesByKind(entries, "mcp");
+  }, [settingsForm, liveContextEntries]);
+  // 「Codex 插件」页「本机配置」：config.toml 里的 [plugins.*] 条目（原来在 MCP 页的「管理插件配置」里）。
+  const pluginConfigEntries = useMemo(
+    () => contextEntriesByKind(contextEntriesWithLiveEntries(settingsForm, liveContextEntries), "plugin"),
+    [settingsForm, liveContextEntries],
+  );
+  const hiddenSidebarAgents = useMemo(
+    () => normalizeHiddenSidebarAgents(settingsForm.hiddenSidebarAgents),
+    [settingsForm.hiddenSidebarAgents],
+  );
+  const visibleToolEntries = useMemo(
+    () => filterVisibleSidebarTools(toolEntries, hiddenSidebarAgents),
+    [toolEntries, hiddenSidebarAgents],
+  );
+  // 当前选中的 Agent 被用户隐藏时，自动切回第一个可见 Agent；若停在它的专属页且不在设置模式下，回到首页。
+  useEffect(() => {
+    if (!hiddenSidebarAgents.includes(activeTool as never)) return;
+    setActiveTool(visibleActiveTool(activeTool, hiddenSidebarAgents));
+    if (!settingsModeRoutes.has(route) && routeTool(route) === activeTool) {
+      void navigate("home");
+    }
+    // navigate 每次渲染都是新函数，只在隐藏集合或当前工具变化时纠偏。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, hiddenSidebarAgents, route]);
+
+  const gatewaySnapshot = useSyncExternalStore(subscribeGatewayState, getGatewayState, getGatewayState);
+  // Grok 已从侧栏固定隐藏：MCP、Skills 与会话页仅在 Grok 已接入本地服务时展示它（#3516）。
+  const grokVisible = Boolean(gatewaySnapshot.payload?.agents?.some((item) => item.agent === "grok" && item.enabled));
+
+  // 会话页当前选中的 Agent 页签被用户隐藏时，回退到第一个可见的 Agent 页签。
+  useEffect(() => {
+    const visibleTabs = filterVisibleSessionAgents(["codex", "claude", "grok"] as const, hiddenSidebarAgents, grokVisible);
+    if (sessionTab === "chatgpt" && visibleTabs.includes("codex")) return;
+    const nextTab = resolveVisibleSessionTab<SessionTab>(sessionTab, visibleTabs);
+    if (nextTab !== sessionTab) setSessionTab(nextTab);
+  }, [hiddenSidebarAgents, grokVisible, sessionTab]);
+
+  // 停在不属于当前 Agent 的页面上：回到当前 Agent 的落脚页。
+  useEffect(() => {
+    const currentRoute = routes.find((candidate) => candidate.id === route);
+    if (currentRoute?.tools && !pageVisibleForTool(currentRoute, activeTool)) void navigate(agentHomeRoute[activeTool] ?? "relay");
+    // navigate 每次渲染都是新函数，只在页面或 Agent 变化时检查。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, activeTool]);
+
+  // ⌘K：页面、各 Agent 的页面和常用操作。非当前 Agent 的页面会先切到那个 Agent。
+  const paletteCommands: PaletteCommand[] = [];
+  const routeCommand = (routeId: Route, group: string, run: () => void, keywords = ""): PaletteCommand | null => {
+    const item = routes.find((candidate) => candidate.id === routeId);
+    if (!item) return null;
+    if (item.tools && !pageVisibleForTool(item, activeTool)) return null;
+    const Icon = item.icon;
+    return { id: `${group}:${routeId}`, group, label: item.label, keywords: `${routeId} ${keywords}`, icon: <Icon className="h-4 w-4" />, run };
+  };
+  const pushCommand = (command: PaletteCommand | null) => { if (command) paletteCommands.push(command); };
+  // 分组按顺序出标题：「全局管理」几项连在一起（首页、总览打头），「本地服务」排在它后面，和侧栏顺序一致。
+  pushCommand(routeCommand("home", t("全局管理"), () => void navigate("home"), "home overview"));
+  pushCommand(routeCommand("hub", t("全局管理"), () => void navigate("hub"), "hub overview topology 总览 拓扑 网关 本地服务"));
+  managementNavigationRoutes.forEach((routeId) => pushCommand(routeCommand(routeId, t("全局管理"), () => void navigate(routeId))));
+  pushCommand(routeCommand("requestLog", t("全局管理"), () => void navigate("requestLog"), "usage requests"));
+  gatewayNavigationRoutes.forEach((routeId) => pushCommand(routeCommand(routeId, t("本地服务"), () => void navigate(routeId), "gateway 网关 本地服务")));
+  for (const tool of visibleToolEntries.filter((entry) => entry.switchable)) {
+    agentRoutes(tool.id).forEach((routeId) => pushCommand(routeCommand(routeId, tool.name, () => void switchTool(tool.id, routeId), tool.id)));
+  }
+  // 设置的各个分类（含缓存清理、Computer Use 等设置模式里的页面）都能搜到：「更新」「日志」「配置体检」……
+  // 网关设置已在「网关」一组里，不重复列。
+  const paletteRoutes = new Set(paletteCommands.map((command) => command.id.slice(command.id.indexOf(":") + 1)));
+  for (const entry of settingsNavEntries(toolEntries.some((tool) => tool.id === "codex" && tool.switchable))) {
+    if (entry.route !== "settings" && paletteRoutes.has(entry.route)) continue;
+    const Icon = entry.icon;
+    paletteCommands.push({
+      id: `settings:${entry.key}`,
+      group: t("设置"),
+      label: entry.label,
+      keywords: `settings ${entry.route} ${entry.key} ${entry.keywords ?? ""}`,
+      icon: <Icon className="h-4 w-4" />,
+      run: () => {
+        if (entry.sections) setSettingsSections(entry.sections);
+        void navigate(entry.route);
+      },
+    });
+  }
+  extensionPages.filter((page) => page.nav).forEach((page) => paletteCommands.push({
+    id: `extension:${page.key}`,
+    group: t("拓展"),
+    label: page.title,
+    keywords: `extension ${page.key}`,
+    icon: <AppWindow className="h-4 w-4" />,
+    run: () => openExtensionPage(page.key),
+  }));
+  paletteCommands.push(
+    {
+      id: "action:codex",
+      group: t("操作"),
+      label: codexAppRunning ? t("重启 Codex") : t("启动 Codex"),
+      keywords: "codex restart launch",
+      icon: <Rocket className="h-4 w-4" />,
+      run: () => void (codexAppRunning ? actions.restart() : actions.launch()),
+    },
+    { id: "action:theme", group: t("操作"), label: theme === "dark" ? t("切换到浅色") : t("切换到深色"), keywords: "theme", icon: theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />, run: actions.toggleTheme },
+    { id: "action:language", group: t("操作"), label: getLanguage() === "en" ? t("切换到中文") : t("切换到英文"), keywords: "language", icon: <Languages className="h-4 w-4" />, run: () => void toggleLanguage() },
+  );
+
+  // 标题：Agent 自己的页面用 Agent 名字（页面在下面的胶囊里），设置模式用分类名，其余用页面名。
+  const settingsEntries = settingsNavEntries(true);
+  const settingsEntryKey = settingsModeRoutes.has(route) ? activeSettingsEntry(settingsEntries, route, settingsSections) : null;
+  const agentPageGroups = agentTabGroups(navigationSections, routeTool, activeTool).flatMap((entry) => entry.routes);
+  const onAgentPage = !isGlobalPage && !settingsModeRoutes.has(route) && agentPageGroups.length > 1;
+  const pageTitle = route === "extension"
+    ? activeExtensionPage?.title ?? t("拓展页面")
+    : settingsEntryKey
+      ? settingsEntries.find((entry) => entry.key === settingsEntryKey)?.label ?? routeTitle(route)
+      : customizeRoutes.includes(route)
+        ? t("工具与提示词")
+        : onAgentPage
+          ? routeTitle(route)
+          : isLocalServiceRoute(route)
+            ? t("本地服务")
+            : routeTitle(navAliasRoute[route] ?? route);
+
+  // 启动引导：两步向导挂在这里（切到设置模式也不卸载），进度卡投到侧栏底部（参照 Cursor 的 Getting Started 卡片）。
+  const onboardingSetup = setupOpen && !setupChecking ? (
+          <OnboardingSetup
+            key={setupRun}
+            open={wizardOpen}
+            onOpenChange={setWizardOpen}
+            cardSlot={setupSlot}
+            relaySettings={settings ? normalizeSettings(settings.settings) : null}
+            codexInstalled={overview ? overview.codex_app.status === "found" : null}
+            codexRunning={codexAppRunning}
+            launchPending={launchPending}
+            codexEnhancementsEnabled={hasCodexEnhancements(settings)}
+            onDismiss={closeSetup}
+            onTour={() => { setWizardOpen(false); setTourOpen(true); }}
+            onNavigate={(target, agent) => { if (agent) void switchTool(agent, target); else void navigate(target); }}
+            onAddProvider={() => { setAddDirectProviderRequested(true); void switchTool("codex", "relay"); }}
+            onLaunch={() => codexAppRunning ? restart() : launch()}
+          />
+        ) : null;
 
   return (
+    <GatewayNavContext.Provider value={{ openModelGroups: () => void navigate("gatewayRouting") }}>
+    <OpenAgentConfig.Provider value={target => {
+      if (target.agent === "codex") setRelayCommonOpen(true);
+      else setConfigTarget(target);
+    }}>
     <div className={`shell ${theme}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-copy">
-            <div className="brand-title-row">
-              <div className="brand-title">Codex++</div>
-              {hasUpdate ? (
-                <button
-                  className="update-dot"
-                  onClick={() => {
-                    setRoute("about");
-                    void checkUpdate(false);
-                  }}
-                  title={tf("发现新版本 {0}", [update?.latestVersion ?? ""])}
-                  type="button"
-                >
-                  <CircleArrowUp className="h-4 w-4" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <div className="brand-subtitle">{t("管理控制台")}</div>
-          </div>
-        </div>
-        <nav className="nav" aria-label={t("主导航")}>
-          {navigationSections.map((section) => (
-            <div className={`nav-section ${section.placement === "bottom" ? "nav-section-bottom" : ""}`} key={section.label}>
-              <div className="nav-section-label">{section.label}</div>
-              {section.routes.map((routeId) => {
-                const item = routes.find((candidate) => candidate.id === routeId);
-                if (!item) return null;
-                const Icon = item.icon;
-                return (
-                  <button
-                    className={`nav-item ${route === item.id ? "active" : ""}`}
-                    key={item.id}
-                    onClick={() => void navigate(item.id)}
-                    title={item.label}
-                    type="button"
-                  >
-                    <span className="nav-icon">
-                      <Icon className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span className="nav-label">{item.label}</span>
-                    {item.badge ? <span className="nav-badge">{item.badge}</span> : null}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-      </aside>
+      <AppSidebar
+        setupSlotRef={setSetupSlot}
+        tools={visibleToolEntries}
+        activeTool={activeTool}
+        route={route}
+        theme={theme}
+        version={overview?.current_version ?? update?.currentVersion ?? ""}
+        onOpenAgent={(toolId, destination) => void switchTool(toolId, destination ?? agentEntryRoute(toolId))}
+        onNavigate={(next) => void navigate(next)}
+        extensionPages={extensionPages}
+        activeExtensionKey={route === "extension" ? extensionPageKey : null}
+        onOpenExtensionPage={openExtensionPage}
+        onToggleTheme={actions.toggleTheme}
+        onOpenPalette={() => setPaletteOpen(true)}
+        pendingUpdateVersion={update?.latestVersion && updateNotifications.current.shouldRemind(update) ? update.latestVersion : null}
+        pendingUpdateReady={Boolean(update?.updateAvailable && update.latestVersion && (update.downloaded || (updateDownload?.version === update.latestVersion && updateDownload.state === "ready")))}
+        pendingUpdateProgress={update?.latestVersion && updateDownload?.version === update.latestVersion && updateDownload.state === "downloading" ? (updateDownload.percent ?? -1) : null}
+        onOpenUpdate={() => { if (update) setUpdatePrompt(update); }}
+        settingsSections={settingsSections}
+        onOpenSettings={(next, sections) => {
+          if (sections) setSettingsSections(sections);
+          // 设置页里切分类只换显示的卡片，不再整页重读；各分类的数据在显示时读（见下方 effect）。
+          if (next !== route) void navigate(next);
+        }}
+        onExitSettings={() => void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents))}
+        codexRun={codexRun}
+        claudeRun={claudeRun}
+      />
+      <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} open={paletteOpen} />
+      {onboardingSetup}
+      {legacyDisconnectOpen ? (
+        <AgentDisconnectDialog
+          agent={{ agent: "codex", name: "Codex" }}
+          busy={disconnectBusy}
+          onApply={async (previewToken) => {
+            setDisconnectBusy(true);
+            try {
+              const result = await invoke<GatewayResult>("disable_gateway_binding", { agent: "codex", previewToken });
+              await showNotice(result.status === "ok" ? t("已断开本地服务") : t("断开失败"), result.message, result.status === "ok" ? "ok" : "failed");
+              await refreshSettings(true);
+              if (result.status === "ok") await switchAfterDisconnect();
+              return result.status === "ok";
+            } catch (error) {
+              await showNotice(t("断开失败"), String(error), "failed");
+              return false;
+            } finally {
+              setDisconnectBusy(false);
+            }
+          }}
+          // 没法逐项预览时（接入前没留下实时存档）：确认后完整切换到预览里写明的直连供应商。
+          onFullSwitch={async (previewToken) => {
+            setDisconnectBusy(true);
+            try {
+              const result = await invoke<GatewayResult>("disable_gateway_binding_full_switch", { agent: "codex", previewToken });
+              publishGatewayPayload(result);
+              await showNotice(result.status === "ok" ? t("已断开本地服务") : t("断开失败"), result.message, result.status === "ok" ? "ok" : "failed");
+              await refreshSettings(true);
+              if (result.status === "ok") await switchAfterDisconnect();
+              return result.status === "ok";
+            } catch (error) {
+              await showNotice(t("断开失败"), String(error), "failed");
+              return false;
+            } finally {
+              setDisconnectBusy(false);
+            }
+          }}
+          onClose={() => {
+            legacyDisconnectThen.current = null;
+            setLegacyDisconnectOpen(false);
+          }}
+          onAddDirectProvider={() => setAddDirectProviderRequested(true)}
+        />
+      ) : null}
+      {tourOpen && !wizardOpen ? <Suspense fallback={null}><OnboardingTour onClose={closeTour} /></Suspense> : null}
       <main className="workspace">
-        <header className="topbar" key={`topbar-${route}`}>
-          <div>
-            <h1>{routeTitle(route)}</h1>
-            <p>{routeSubtitle(route)}</p>
-          </div>
-          <div className="topbar-actions">
-            <Button
-              onClick={() => toggleLanguage()}
-              size="icon"
-              title={getLanguage() === "en" ? t("切换到中文") : t("切换到英文")}
-              variant="outline"
-            >
-              <Languages className="h-4 w-4" />
-            </Button>
-            <Button
-              onClick={actions.toggleTheme}
-              size="icon"
-              title={theme === "dark" ? t("切换到浅色") : t("切换到深色")}
-              variant="outline"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-            <Button onClick={() => void actions.restart()} title={t("重启 Codex++")} variant="outline">
-              <Rocket className="h-4 w-4" />
-              {t("重启 Codex++")}
-            </Button>
-            <Button onClick={() => void actions.refreshCurrent()} size="icon" title={t("刷新当前页面")} variant="outline">
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </div>
-        </header>
-        <section className="screen" key={route}>
-          {route === "overview" ? (
-            <OverviewScreen
-              overview={overview}
-              pluginMarketplaceProgress={pluginMarketplaceProgress}
-              actions={actions}
-            />
+        {relayCommonOpen ? (
+          <RelayCommonConfigScreen
+            onSave={saveCommonTemplate}
+            onDirtyChange={dirty => { relayCommonDirty.current = dirty; }}
+            onBack={() => { relayCommonDirty.current = false; setRelayCommonOpen(false); }}
+          />
+        ) : null}
+        {/* 「请求」页的铺满布局（页签下面的日志卡占满剩余高度、整页不滚动）只给内置页面：拓展页面照普通页面排。
+            切回内置页面时页签下面多一条「使用拓展页面」横幅，has-override-banner 给它单独留一行。 */}
+        <section
+          className={`screen ${isManagementScreen ? "management-screen" : ""} ${route === "requestLog" && !shownExtensionPage ? "request-log-screen" : ""} ${restorableOverride ? "has-override-banner" : ""}`.trim()}
+          style={relayCommonOpen ? { display: "none" } : undefined}
+          data-settings-mode={settingsModeRoutes.has(route) ? "true" : undefined}
+          key={route}
+          // 滚动后给吸顶的标题行加一条分隔线（macOS 无标题栏时标题行吸顶）；直接改 DOM 属性，不触发重渲染。
+          onScroll={(event) => event.currentTarget.toggleAttribute("data-scrolled", event.currentTarget.scrollTop > 4)}
+        >
+          {/* macOS 没有系统标题栏时，这一行就是标题栏：空白处可拖动窗口、双击缩放（按钮不受影响）。 */}
+          <header className="cx-page-head" data-tauri-drag-region="deep">
+            <div className="cx-page-title">
+              <h1 title={route === "extension" ? undefined : routeSubtitle(navAliasRoute[route] ?? route)}>{pageTitle}</h1>
+            </div>
+            <div className="topbar-actions">
+              {/* data-topbar-actions：页面级操作的挂载点（TopbarActions / PageHeader），Claude 页把原版启动按钮 portal 进来。 */}
+              <div className="topbar-page-actions" data-topbar-actions />
+              {/* 「启动 / 重启 Codex」：只在 Codex 的页面里放在标题右侧（#2744 / #2745）；
+                  其它页面靠侧栏 Codex 行常驻的播放键启动，停止也在那里。 */}
+              {onCodexPage ? <CodexLaunchButton className="topbar-codex-launch" size="sm" state={codexLaunch} /> : null}
+            </div>
+          </header>
+          {/* Agent 的页面在侧栏里它那一行下面。 */}
+          <CustomizeTabs activeTool={activeTool} onNavigate={(next) => void navigate(next)} route={route} />
+          {/* 「用量」「本地服务」的页签条和上面的胶囊一样放在页面内容之外：其中一页被拓展顶替时页签条照常显示，
+              同组的其它页还能直接切过去；「此页由拓展提供 / 查看内置页面」的横幅跟着页面，在页签条下面。 */}
+          {route === "gatewayUsage" || route === "requestLog" ? <UsageTabs onChange={(next) => void navigate(next)} value={route} /> : null}
+          {isLocalServiceRoute(route) ? <LocalServiceTabs onChange={(next) => void navigate(next)} value={route} /> : null}
+          {restorableOverride ? (
+            <div className="extension-page-banner">
+              <span>{tf("拓展「{0}」提供了这一页的替代页面", [restorableOverride.title])}</span>
+              <Button size="sm" variant="ghost" onClick={() => setBuiltinPagesShown((current) => { const next = new Set(current); next.delete(route); return next; })}>{t("使用拓展页面")}</Button>
+            </div>
           ) : null}
+          {/* 按需加载的页面在这里等代码到位；不常用的页面才走这里，常用页不受影响。 */}
+          {/* 某一页渲染出错时只兜住这一页：侧栏和其它页照常能用，换页自动恢复。 */}
+          <PageErrorBoundary resetKey={route}>
+          <Suspense fallback={<PageFallback />}>
+          {extensionPageView ?? (<>
+          {/* 「Codex 连接」一页：连接方式（经网关 / 直连）+ 直连供应商（可加入共享供应商）+ 高级（原「旧版代理设置」）。
+              旧入口 relayEnvironment 在 navigate 里换成这一页并展开「高级」。 */}
           {route === "relay" ? (
             <RelayScreen
+              addDirectProviderRequested={addDirectProviderRequested}
+              onRequestedProviderOpened={() => setAddDirectProviderRequested(false)}
+              initialEditRelayId={editCodexRelayId}
+              onConsumedEditRelay={() => setEditCodexRelayId(null)}
               settings={settings}
               relayFiles={relayFiles}
               envConflicts={envConflicts}
               ccsProviders={ccsProviders}
               form={settingsForm}
               actions={actions}
+              onOpenGateway={() => void navigate("gateway")}
+              onManageGroups={() => void navigate("gatewayRouting")}
+              onConnectGateway={() => void connectCodexGateway()}
+              sharedConnecting={codexConnecting}
+              onDisconnectGateway={(then) => {
+                legacyDisconnectThen.current = then ?? null;
+                setLegacyDisconnectOpen(true);
+              }}
+              onSwitchDirectFromGateway={(profileId) => void switchDirectFromGateway(profileId)}
+              onSwitchChatgptDirect={(accountRef, accountName) => void switchChatgptDirect(accountRef, accountName)}
+              advancedOpen={relayAdvancedOpen}
+              connection={(
+                <LegacyRelayGatewayHint
+                  form={settingsForm}
+                  connecting={codexConnecting}
+                  onConnect={() => void connectCodexGateway()}
+                  onDisconnect={() => setLegacyDisconnectOpen(true)}
+                  onManageAgents={() => void navigate("gateway")}
+                  onOpenGateway={() => void navigate("gateway")}
+                />
+              )}
+              advanced={(
+                <ProxySettingsScreen
+                  dirty={settingsDirty}
+                  form={settingsForm}
+                  relayEnvironment={relayEnvironment}
+                  onFormChange={setSettingsForm}
+                  actions={actions}
+                />
+              )}
             />
           ) : null}
-          {route === "relayEnvironment" ? (
-            <RelayEnvironmentScreen result={relayEnvironment} actions={actions} />
-          ) : null}
-          {route === "sessions" ? (
-            <SessionsScreen
-              settings={settings}
+          {route === "multiLaunch" ? (
+            <CodexMultiLaunchScreen
               form={settingsForm}
-              sessions={localSessions}
-              providerSyncProgress={providerSyncProgress}
-              providerSyncTargets={providerSyncTargets}
-              selectedProviderSyncTarget={selectedProviderSyncTarget}
-              onFormChange={setSettingsForm}
+              relayFiles={relayFiles}
+              onOpenRelay={() => void navigate("relay")}
               actions={actions}
+            />
+          ) : null}
+          {route === "requestLog" ? (
+            <RequestLogScreen
+              initialAgent={requestLogAgentFilter}
+              initialFocus={requestLogFocus}
+              onConsumeInitialAgent={() => { setRequestLogAgentFilter("all"); setRequestLogFocus({}); }}
+            />
+          ) : null}
+          {route === "claude" ? (
+            <ClaudeLocalizationScreen
+              notify={actions.showMessage}
+              onNavigate={(next) => void navigate(next)}
+              onLocalStatus={(status) => {
+                // 页面里启动 / 停止后，侧栏 Claude 行的播放键立刻跟着变，不用轮询。
+                claudeLocalMemo.status = status;
+                setClaudeLocalRun((current) => (sameClaudeRunState(current, status) ? current : status));
+              }}
+            />
+          ) : null}
+          {route === "claudePatch" ? <ClaudeLocalizationScreen mode="patch" onNavigate={(next) => void navigate(next)} /> : null}
+          {/* Claude Code 与 Claude Desktop 的独立供应商页：各自管自己的开关、模型组与默认模型。 */}
+          {route === "claudeProviders" || route === "claudeDesktopProviders" ? (
+            <div className="claude-localization-page cx-page">
+              <ClaudeProviders
+                agent={route === "claudeDesktopProviders" ? "claude-desktop" : "claude"}
+                notify={actions.showMessage}
+                onEditCodexProvider={(relayId) => {
+                  setEditCodexRelayId(relayId);
+                  void switchTool("codex", "relay");
+                }}
+                onManageGroups={() => void navigate("gatewayRouting")}
+              />
+            </div>
+          ) : null}
+          {/* Codex 页签是完整的会话管理，其余页签是各 Agent 的会话列表。 */}
+          {route === "sessions" ? <SessionAgentTabs hiddenAgents={hiddenSidebarAgents} onChange={setSessionTab} showGrok={grokVisible} value={sessionTab} /> : null}
+          {route === "sessions" && sessionTab !== "codex" ? (
+            <div className="mg-page gateway-page">
+              <div className="mg-content gw-content">
+                {sessionTab === "chatgpt" ? <ChatGptHistory openUrl={openExternalUrl} /> : (
+                  <SessionsView agent={sessionTab} hiddenAgents={hiddenSidebarAgents} notify={actions.showMessage} showGrok={grokVisible} />
+                )}
+              </div>
+            </div>
+          ) : null}
+          {route === "sessions" && sessionTab === "codex" ? (
+            <ProjectSessionPage
+              sessions={localSessions}
+              initialFilter={localSessionFilter.current}
+              onRefresh={(offset, filter) => actions.refreshLocalSessions(false, offset ?? 0, filter)}
+              onFilterChange={updateLocalSessionFilter}
+              onDelete={actions.deleteLocalSession}
+              onDeleteMany={actions.deleteLocalSessions}
+              onArchiveMany={actions.archiveLocalSessions}
+              onListProjectSessions={actions.listProjectSessions}
+              onListSourceGroupSessions={listSourceGroupSessions}
+              onListSourcePage={listSessionSourcePage}
+              sourceRules={settingsForm.sessionSourceRules ?? []}
+              retentionPolicies={settingsForm.sessionRetentionPolicies ?? []}
+              settingsRevision={settingsForm.revision}
+              onSaveSourceRules={saveSessionSourceRules}
+              onSaveRetentionPolicy={saveSessionRetentionPolicy}
+              onPickFolder={async (title) => {
+                try {
+                  const selected = await open({ directory: true, multiple: false, title });
+                  return typeof selected === "string" && selected.trim() ? selected : null;
+                } catch (error) {
+                  showNotice(t("移动会话"), stringifyError(error), "failed");
+                  return null;
+                }
+              }}
+              onRelocated={async (message, ok) => {
+                showNotice(t("移动会话"), message, ok ? "ok" : "failed");
+                await actions.refreshLocalSessions(true, localSessions?.offset ?? 0);
+              }}
+              repairPanel={<SessionRepairPanel dirty={settingsDirty} form={settingsForm} providerSyncProgress={providerSyncProgress}
+                sessionIndexRepairActive={sessionIndexRepairActive} sessionIndexRepairReport={sessionIndexRepairReport}
+                sessionIndexRepairReportError={sessionIndexRepairReportError} providerSyncTargets={providerSyncTargets}
+                selectedProviderSyncTarget={selectedProviderSyncTarget} onFormChange={setSettingsForm} actions={actions} />}
             />
           ) : null}
           {route === "context" ? (
-            <ContextScreen
-              form={settingsForm}
-              liveEntries={liveContextEntries}
-              relayFiles={relayFiles}
-              onFormChange={setSettingsForm}
-              actions={actions}
+            <McpPage
+              imageSettingsRequested={imageSettingsRequested}
+              onImageRequestHandled={() => setImageSettingsRequested(false)}
+              entries={mcpPageEntries}
+              hiddenAgents={hiddenSidebarAgents}
+              showGrok={grokVisible}
+              onSave={(kind, id, body) => actions.applyContextEntry(settingsForm, kind, id, body)}
+              onDelete={(entry) => actions.applyContextEntry(settingsForm, entry.kind, entry.id, null)}
+              onRefresh={async () => { await Promise.all([actions.refreshLiveContextEntries(), actions.refreshRelayFiles()]); }}
+              onImport={async (json) => {
+                const next = await actions.importMcpServersJson(settingsForm, json);
+                if (!next) return false;
+                const synced = await actions.syncLiveContextEntries(next, true);
+                return Boolean(synced && isSuccessStatus(synced.status));
+              }}
+              notify={actions.showMessage}
             />
           ) : null}
+          {route === "skills" ? <SkillsPage hiddenAgents={hiddenSidebarAgents} notify={actions.showMessage} showGrok={grokVisible} /> : null}
+          {route === "prompts" ? <PromptsPage notify={(message) => void actions.showMessage(t("提示词"), message, "ok")} /> : null}
           {route === "weixin" ? (
             <WeixinConnectScreen
               form={settingsForm}
@@ -3368,7 +4281,7 @@ export function App() {
               qr={weixinQr}
               sessions={localSessions?.sessions ?? []}
               onFormChange={setSettingsForm}
-              onSave={() => void saveSettings()}
+              autoSave={<SettingsAutoSave dirty={settingsDirty} form={settingsForm} actions={actions} />}
               onQrLogin={() => void beginWeixinQrLogin()}
               onStart={() => void startWeixinConnect()}
               onStop={() => void stopWeixinConnect()}
@@ -3379,72 +4292,197 @@ export function App() {
               onCopyQr={(url) => void copyText(url, t("微信登录链接已复制。"))}
             />
           ) : null}
-          {route === "enhance" ? (
+          {/* 旧的 dreamSkin 路由（皮肤急救）并进了「启动急救」页；navigate 会把它改写成 enhance，这里兜底。 */}
+          {route === "enhance" || route === "dreamSkin" ? (
             <EnhanceScreen
               dirty={settingsDirty}
               form={settingsForm}
-              pluginMarketplaceProgress={pluginMarketplaceProgress}
-              remotePluginMarketplace={remotePluginMarketplace}
-              remotePluginMarketplaceProgress={remotePluginMarketplaceProgress}
               onFormChange={setSettingsForm}
-              actions={actions}
-            />
-          ) : null}
-          {route === "dreamSkin" ? (
-            <DreamSkinScreen
-              form={settingsForm}
-              library={dreamSkinLibrary}
-              market={dreamSkinMarket}
-              community={dreamSkinCommunity}
-              draft={dreamSkinThemeDraft}
-              dirty={dreamSkinDraftDirty}
-              pendingRestart={pendingDreamSkinRestart}
-              selectedTheme={selectedDreamSkinTheme}
-              status={dreamSkinStatus}
-              verification={dreamSkinVerification}
-              onFormChange={setSettingsForm}
-              onDraftChange={setDreamSkinThemeDraft}
-              actions={actions}
-            />
-          ) : null}
-          {route === "zedRemote" ? (
-            <ZedRemoteScreen projects={zedRemoteProjects} form={settingsForm} onFormChange={setSettingsForm} actions={actions} />
-          ) : null}
-          {route === "userScripts" ? <UserScriptsScreen settings={settings} market={scriptMarket} actions={actions} /> : null}
-          {route === "maintenance" ? (
-            <MaintenanceScreen
-              overview={overview}
-              watcher={watcher}
               settings={settings}
-              launchForm={launchForm}
-              onLaunchFormChange={setLaunchForm}
-              removeOwnedData={removeOwnedData}
-              onRemoveOwnedDataChange={setRemoveOwnedData}
+              launchPending={launchPending}
+              skinRestartPending={dreamSkinRestartPending}
               actions={actions}
             />
           ) : null}
-          {route === "about" ? (
-            <AboutScreen
-              overview={overview}
-              update={update}
-              updateInstallProgress={updateInstallProgress}
-              logs={logs}
-              diagnostics={diagnostics}
-              actions={actions}
+          {route === "userScripts" ? <UserScriptsScreen host="codex" settings={settings} market={scriptMarket} onOpenRescue={() => void navigate("enhance")} onOpenPluginMarket={() => void switchTool("codex", "pluginMarket")} onOpenClaude={() => void switchTool("claude-desktop", "claude")} actions={actions} managerPages={extensionPages} managerPageConflicts={pageOverrideConflicts} /> : null}
+          {route === "claudeExtensions" ? <UserScriptsScreen host="claude" settings={settings} market={scriptMarket} onOpenRescue={() => void navigate("enhance")} onOpenPluginMarket={() => void switchTool("codex", "pluginMarket")} onOpenClaude={() => void switchTool("claude-desktop", "claude")} actions={actions} managerPages={extensionPages} managerPageConflicts={pageOverrideConflicts} /> : null}
+          {route === "pluginMarket" ? (
+            <PluginMarketScreen
+              configEntries={pluginConfigEntries}
+              onInstalledChanged={() => void actions.refreshLiveContextEntries()}
+              onOpenExtensions={() => void navigate("userScripts")}
+              onSaveConfig={(id, body) => actions.applyContextEntry(settingsForm, "plugin", id, body)}
             />
+          ) : null}
+          {route === "home" ? (
+            <HomeScreen
+              actions={actions}
+              tools={visibleToolEntries}
+              codexRunning={codexAppRunning}
+              launchPending={launchPending}
+              onLaunchCodex={() => void (codexAppRunning ? restart() : launch())}
+              onNavigate={(next) => void navigate(next)}
+              onOpenAgent={(agent, destination) => void switchTool(agent, destination ?? agentEntryRoute(agent))}
+              autoTakeover={autoTakeover}
+              autoTakeoverOn={settings ? autoTakeoverOn : null}
+              watcherEnabled={watcher ? Boolean(watcher.enabled) : null}
+            />
+          ) : null}
+          {route === "agentCache" ? <AgentCachePanel /> : null}
+          {route === "agentCollaboration" ? <AgentCollaborationPage /> : null}
+          {route === "computerUse" ? <ComputerUsePage /> : null}
+          {route === "remoteControl" ? <RemoteControlPage running={codexAppRunning} pending={launchPending} onConnect={() => codexAppRunning ? restart() : launch()} /> : null}
+          {route === "hub" ? (
+            <HubOverview
+              codex={{ running: codexAppRunning, providerName: toolEntries.find((entry) => entry.id === "codex")?.activeRelayName ?? null }}
+              notify={actions.showMessage}
+              onNavigate={(next) => void navigate(next)}
+              onOpenAgent={(agent) => void switchTool(agent, agentHomeRoute[agent] ?? "relay")}
+            />
+          ) : null}
+          {gatewayTabByRoute[route] ? (
+            <GatewayPage
+              onOpenImageSettings={() => { setImageSettingsRequested(true); void navigate("context"); }}
+              extraSettings={
+                // 这块和设置页同一个按需加载的模块：网关页已经显示出来了，等它时不再把整页换成占位。
+                <Suspense fallback={null}>
+                  <SharedServiceSettings
+                    autoSave={<SettingsAutoSave dirty={settingsDirty} form={settingsForm} actions={actions} />}
+                    embedded
+                    form={settingsForm}
+                    onFormChange={setSettingsForm}
+                    overview={overview}
+                  />
+                </Suspense>
+              }
+              extraSections={
+                <Suspense fallback={null}>
+                  <WebSearchSettingsPanel form={settingsForm} onFormChange={setSettingsForm} focusRequested={focusSearch} onFocused={() => setFocusSearch(false)} />
+                  <RequestRetrySettings form={settingsForm} onFormChange={setSettingsForm} />
+                </Suspense>
+              }
+              codexRun={codexRun}
+              notify={actions.showMessage}
+              onOpenCodexProviderSettings={(addDirectProvider) => {
+                if (addDirectProvider) setAddDirectProviderRequested(true);
+                void switchTool("codex", "relay");
+              }}
+              onManageProviders={(agent) => {
+                if (agent === "claude-desktop") void switchTool("claude-desktop", "claudeDesktopProviders");
+                else if (agent === "claude") void switchTool("claude", "claudeProviders");
+                else void switchTool("codex", "relay");
+              }}
+              onTabChange={(tab) => void navigate(gatewayRouteByTab[tab])}
+              tab={gatewayTabByRoute[route]}
+            />
+          ) : null}
+          {route === "agentSettings" ? (
+            // 设置与安装维护合在一页：左侧分类目录，右侧限宽列表。
+            <div className="settings-page codex-settings-page">
+              <div className="sectioned-body">
+                {/* 常用的在上：应用与入口、开机启动、自动接管；额外启动参数和手动启动收进最后的「高级」。 */}
+                <MaintenanceScreen
+                  overview={overview}
+                  launchPending={launchPending}
+                  watcher={watcher}
+                  autoTakeover={autoTakeover}
+                  settings={settings}
+                  launchForm={launchForm}
+                  onLaunchFormChange={setLaunchForm}
+                  actions={actions}
+                  advanced={(
+                    <AgentSettingsScreen
+                      dirty={settingsDirty}
+                      form={settingsForm}
+                      onFormChange={setSettingsForm}
+                      actions={actions}
+                    />
+                  )}
+                />
+              </div>
+            </div>
           ) : null}
           {route === "settings" ? (
-            <SettingsScreen
-              dirty={settingsDirty}
-              settings={settings}
-              theme={theme}
-              form={settingsForm}
-              onFormChange={setSettingsForm}
-              actions={actions}
-            />
+            // 设置与关于合在一页：左侧分类目录，右侧限宽。
+            <div className="settings-page app-settings-page">
+              {/* 一个分类一页：只渲染侧栏选中分类的卡片，日志、诊断、配置体检也只在显示时才读。 */}
+              <div className="sectioned-body">
+                <AppSettingsFocus focus={settingsFocus} onDone={() => setSettingsFocus(null)} />
+                <GlobalSettingsScreen
+                  sections={settingsSections}
+                  onOpenSetup={() => {
+                    // 重新走一遍启动引导：换 key 让向导从第一步开始；进度卡在主侧栏里，先回到进设置前的页面。
+                    setSetupRun((run) => run + 1);
+                    setSetupOpen(true);
+                    setWizardOpen(true);
+                    void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents));
+                  }}
+                  onOpenTour={() => {
+                    // 导览高亮的是主侧栏里的入口，设置模式的侧栏里没有：先回到进设置前的页面再开始，点了马上能看到。
+                    void navigate(safeReturnRoute(lastMainRoute.current, hiddenSidebarAgents));
+                    setTourOpen(true);
+                  }}
+                  dirty={settingsDirty}
+                  form={settingsForm}
+                  onFormChange={setSettingsForm}
+                  settings={settings}
+                  theme={theme}
+                  themePreference={themePreference}
+                  actions={actions}
+                  onOpenAgentSettings={() => void (async () => {
+                    if (activeTool !== "codex") await switchTool("codex");
+                    await navigate("agentSettings");
+                  })()}
+                />
+                <AboutScreen
+                  sections={settingsSections}
+                  form={settingsForm}
+                  onFormChange={setSettingsForm}
+                  overview={overview}
+                  update={update}
+                  updateSettingsPending={
+                    (settingsForm.updateChannel || "stable") !== (settings?.settings.updateChannel || "stable") ||
+                    (settingsForm.updateDownloadMirror ?? "") !== (settings?.settings.updateDownloadMirror ?? "")
+                  }
+                  updateDownload={updateDownload}
+                  updateInstallProgress={updateInstallProgress}
+                  logs={logs}
+                  diagnostics={diagnostics}
+                  actions={actions}
+                />
+              </div>
+            </div>
           ) : null}
+          </>)}
+          </Suspense>
+          </PageErrorBoundary>
         </section>
       </main>
+      {updatePrompt && !wizardOpen && !tourOpen ? (
+        <UpdateDialog
+          update={updatePrompt}
+          downloaded={Boolean(updatePrompt.downloaded || (updateDownload?.version === updatePrompt.latestVersion && updateDownload?.state === "ready"))}
+          progress={updateInstallProgress}
+          onClose={closeUpdatePrompt}
+          onSkipVersion={() => {
+            if (updatePrompt.latestVersion) void skipUpdateVersion(updatePrompt.latestVersion);
+          }}
+          onMuteToday={() => {
+            updateNotifications.current.muteToday();
+            setUpdatePrompt(null);
+          }}
+          onUpdate={() => void performUpdate(updatePrompt)}
+          onOpenUrl={(url) => void openExternalUrl(url)}
+        />
+      ) : null}
+      {publishExtensionId ? (
+        <Suspense fallback={null}>
+          <ExtensionPublishDialog key={publishExtensionId} id={publishExtensionId} onClose={() => {
+            setPublishExtensionId("");
+            void refreshUserScriptInventory();
+          }} onOpenUrl={(url) => void openExternalUrl(url)} />
+        </Suspense>
+      ) : null}
       {notice ? (
         <NoticeDialog
           key={`${notice.title}-${notice.message}-${notice.status ?? ""}`}
@@ -3452,16 +4490,14 @@ export function App() {
           onClose={() => setNotice(null)}
         />
       ) : null}
-      {confirmDialog ? (
-        <ConfirmDialog
-          confirm={confirmDialog}
-          onCancel={() => {
-            confirmDialog.resolve(false);
-            setConfirmDialog(null);
-          }}
-          onConfirm={() => {
-            confirmDialog.resolve(true);
-            setConfirmDialog(null);
+      <AppDialogHost />
+      {configTarget ? <AgentConfigDialog key={configTarget.agent} {...configTarget} onClose={() => setConfigTarget(null)} /> : null}
+      {liveConflictDialog ? (
+        <LiveConflictDialog
+          profileName={liveConflictDialog.profileName}
+          onChoose={(choice) => {
+            liveConflictDialog.resolve(choice);
+            setLiveConflictDialog(null);
           }}
         />
       ) : null}
@@ -3478,5942 +4514,74 @@ export function App() {
           }}
         />
       ) : null}
-      {dreamSkinUnsavedDialog ? (
-        <DreamSkinUnsavedDialog
-          onCancel={() => {
-            dreamSkinPendingActionRef.current = null;
-            setDreamSkinUnsavedDialog(false);
-          }}
-          onDiscard={() => {
-            const pending = dreamSkinPendingActionRef.current;
-            dreamSkinPendingActionRef.current = null;
-            setDreamSkinThemeDraft(savedDreamSkinThemeDraft);
-            setDreamSkinUnsavedDialog(false);
-            pending?.();
-          }}
-          onSave={() => void (async () => {
-            const saved = await saveDreamSkinThemeDraft();
-            if (!saved) return;
-            const pending = dreamSkinPendingActionRef.current;
-            dreamSkinPendingActionRef.current = null;
-            setDreamSkinUnsavedDialog(false);
-            pending?.();
-          })()}
-        />
-      ) : null}
       {pendingProviderImport ? (
         <PendingProviderImportDialog
-          request={pendingProviderImport}
+          request={pendingProviderImport.request}
           onConfirm={() => void confirmPendingProviderImport()}
           onDismiss={() => void dismissPendingProviderImport()}
         />
       ) : null}
+      {pendingResourceImport ? (
+        <ResourceImportDialog
+          busy={resourceImportBusy}
+          pending={pendingResourceImport}
+          onConfirm={(options) => void confirmPendingResourceImport(options)}
+          onDismiss={() => void dismissPendingResourceImport()}
+        />
+      ) : null}
       {pendingDreamSkinCommunity ? (
         <DreamSkinCommunityLinkDialog
+          installPending={dreamSkinCommunityInstalling}
           versionId={pendingDreamSkinCommunity}
           onConfirm={() => void confirmPendingDreamSkinCommunity()}
           onDismiss={() => void dismissPendingDreamSkinCommunity()}
         />
       ) : null}
-    </div>
-  );
-}
-
-type Actions = {
-  refreshCurrent: () => Promise<void>;
-  launch: () => Promise<void>;
-  restart: (syncActiveRelay?: boolean) => Promise<boolean>;
-  repairPluginMarketplace: () => Promise<void>;
-  refreshRemotePluginMarketplace: (silent?: boolean) => Promise<RemotePluginMarketplaceResult | null>;
-  repairRemotePluginMarketplace: () => Promise<void>;
-  installEntrypoints: () => Promise<void>;
-  uninstallEntrypoints: () => Promise<void>;
-  repairShortcuts: () => Promise<void>;
-  checkUpdate: () => Promise<void>;
-  performUpdate: () => Promise<void>;
-  saveSettings: () => Promise<void>;
-  saveSettingsValue: (settings: BackendSettings, silent?: boolean) => Promise<BackendSettings | null>;
-  refreshSettings: (silent?: boolean) => Promise<BackendSettings | null>;
-  resetSettings: () => Promise<void>;
-  resetImageOverlaySettings: () => Promise<void>;
-  chooseCodexAppPath: (mode: "folder" | "file") => Promise<void>;
-  clearCodexAppPath: () => Promise<void>;
-  chooseImageOverlayPath: () => Promise<void>;
-  chooseDreamSkinImagePath: () => Promise<void>;
-  resetDreamSkinImage: () => Promise<void>;
-  resetDreamSkinTheme: () => Promise<void>;
-  refreshDreamSkinLibrary: (silent?: boolean) => Promise<DreamSkinThemeLibrary | null>;
-  refreshDreamSkinMarket: (silent?: boolean) => Promise<DreamSkinMarketResult | null>;
-  installDreamSkinMarketTheme: (theme: DreamSkinMarketTheme) => Promise<boolean>;
-  refreshDreamSkinCommunity: (silent?: boolean) => Promise<DreamSkinCommunityResult | null>;
-  installDreamSkinCommunityTheme: (theme: DreamSkinCommunityTheme) => Promise<boolean>;
-  importDreamSkinThemePackage: () => Promise<void>;
-  createDreamSkinTheme: () => Promise<void>;
-  saveDreamSkinTheme: () => Promise<DreamSkinThemeDraft | null>;
-  selectDreamSkinTheme: (item: DreamSkinThemeSummary) => void;
-  renameDreamSkinTheme: (item: DreamSkinThemeSummary) => Promise<void>;
-  deleteDreamSkinTheme: (item: DreamSkinThemeSummary) => Promise<void>;
-  activateDreamSkinTheme: () => Promise<void>;
-  refreshDreamSkinStatus: (silent?: boolean) => Promise<DreamSkinRuntimeResult | null>;
-  restoreDreamSkin: () => Promise<void>;
-  verifyDreamSkin: () => Promise<void>;
-  saveDreamSkinScreenshot: () => Promise<void>;
-  saveManualCodexAppPath: () => Promise<void>;
-  syncProvidersNow: () => Promise<void>;
-  refreshProviderSyncTargets: (silent?: boolean) => Promise<ProviderSyncTargetsResult | null>;
-  setProviderSyncTarget: (provider: string) => void;
-  setLaunchMode: (launchMode: LaunchMode) => Promise<void>;
-  refreshRelay: () => Promise<void>;
-  refreshRelayFiles: () => Promise<RelayFilesResult | null>;
-  refreshEnvConflicts: (silent?: boolean) => Promise<EnvConflictsResult | null>;
-  refreshRelayEnvironment: (silent?: boolean) => Promise<RelayEnvironmentResult | null>;
-  removeEnvConflicts: (names: string[]) => Promise<void>;
-  refreshCcsProviders: (silent?: boolean) => Promise<CcsProvidersResult | null>;
-  importCcsProviders: () => Promise<void>;
-  refreshLiveContextEntries: () => Promise<LiveContextEntriesResult | null>;
-  syncLiveContextEntries: (settings: BackendSettings, silent?: boolean) => Promise<LiveContextEntriesResult | null>;
-  refreshScriptMarket: () => Promise<void>;
-  refreshUserScriptInventory: () => Promise<SettingsResult | null>;
-  installMarketScript: (id: string) => Promise<void>;
-  setUserScriptEnabled: (key: string, enabled: boolean) => Promise<void>;
-  deleteUserScript: (key: string) => Promise<void>;
-  refreshLocalSessions: (silent?: boolean, offset?: number) => Promise<LocalSessionsResult | null>;
-  importLocalSession: () => Promise<void>;
-  importSessionUrl: (url?: string) => Promise<void>;
-  sessionShareUrl: string;
-  setSessionShareUrl: (url: string) => void;
-  deleteLocalSession: (session: LocalSession) => Promise<void>;
-  deleteLocalSessions: (sessions: LocalSession[]) => Promise<void>;
-  refreshZedRemoteProjects: () => Promise<ZedRemoteProjectsResult | null>;
-  openZedRemoteProject: (project: ZedRemoteProject, strategy?: ZedOpenStrategy) => Promise<void>;
-  forgetZedRemoteProject: (project: ZedRemoteProject) => Promise<void>;
-  openExternalUrl: (url: string) => Promise<void>;
-  applyRelayInjection: () => Promise<boolean>;
-  applyPureApiInjection: () => Promise<boolean>;
-  clearRelayInjection: () => Promise<boolean>;
-  saveRelayFile: (kind: "config" | "auth", contents: string, silent?: boolean) => Promise<void>;
-  upsertContextEntry: (
-    settings: BackendSettings,
-    kind: ContextKind,
-    id: string,
-    tomlBody: string,
-  ) => Promise<BackendSettings | null>;
-  deleteContextEntry: (settings: BackendSettings, kind: ContextKind, id: string) => Promise<BackendSettings | null>;
-  previewMcpServersJson: (json: string) => Promise<McpImportPreviewResult | null>;
-  importMcpServersJson: (settings: BackendSettings, json: string) => Promise<BackendSettings | null>;
-  extractRelayCommonConfig: (configContents: string) => Promise<ExtractRelayCommonConfigResult | null>;
-  testRelayProfile: (profile: RelayProfile) => Promise<void>;
-  diagnoseRelayProfile: (profile: RelayProfile) => Promise<ProviderDoctorResult | null>;
-  testStepwiseSettings: (settings: BackendSettings) => Promise<void>;
-  fetchRelayProfileModels: (profile: RelayProfile) => Promise<string[] | null>;
-  fetchSub2ApiBilling: (profile: RelayProfile) => Promise<Sub2ApiBillingResult | null>;
-  switchRelayProfile: (settings: BackendSettings, previousActiveRelayId?: string) => Promise<void>;
-  relaySwitching: boolean;
-  switchOfficialMode: () => Promise<void>;
-  switchPureApiMode: () => Promise<void>;
-  refreshLogs: () => Promise<void>;
-  clearLogs: () => Promise<void>;
-  refreshDiagnostics: () => Promise<void>;
-  showMessage: (title: string, message: string, status?: Status) => Promise<void>;
-  copyLogs: () => Promise<void>;
-  copyDiagnostics: () => Promise<void>;
-  goLogs: () => Promise<void>;
-  installWatcher: () => Promise<void>;
-  uninstallWatcher: () => Promise<void>;
-  enableWatcher: () => Promise<void>;
-  disableWatcher: () => Promise<void>;
-  toggleTheme: () => void;
-  checkHealth: () => Promise<void>;
-};
-
-function SearchablePathPicker({
-  value,
-  options,
-  placeholder,
-  onChange,
-}: {
-  value: string;
-  options: string[];
-  placeholder: string;
-  onChange: (value: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const filteredOptions = useMemo(() => {
-    const query = value.trim().toLowerCase();
-    return options.filter((option) => !query || option.toLowerCase().includes(query)).slice(0, 30);
-  }, [options, value]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [open]);
-
-  return (
-    <div className="weixin-search-picker" ref={rootRef}>
-      <div className="weixin-search-input-wrap">
-        <Search className="weixin-search-input-icon h-4 w-4" />
-        <Input
-          aria-expanded={open}
-          aria-label={placeholder}
-          className="h-10"
-          onChange={(event) => {
-            onChange(event.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
-          placeholder={placeholder}
-          value={value}
-        />
-        <ChevronDown className={`weixin-search-input-chevron h-4 w-4${open ? " is-open" : ""}`} />
-      </div>
-      {open ? (
-        <div className="weixin-search-menu" role="listbox">
-          {filteredOptions.length ? filteredOptions.map((option) => (
-            <button
-              className="weixin-search-option"
-              key={option}
-              onClick={() => {
-                onChange(option);
-                setOpen(false);
-              }}
-              type="button"
-            >
-              <span>{option}</span>
-            </button>
-          )) : (
-            <div className="weixin-search-empty">{t("没有匹配的已有目录，可继续直接输入。")}</div>
-          )}
-        </div>
+      {pendingExtensionPrepared ? (
+        <Suspense fallback={null}>
+          <CommunityInstallDialog
+            onCancel={cancelPendingExtensionInstall}
+            onInstall={(enable) => void confirmPendingExtensionInstall(enable)}
+            prepared={pendingExtensionPrepared}
+          />
+        </Suspense>
       ) : null}
     </div>
+    </OpenAgentConfig.Provider>
+    </GatewayNavContext.Provider>
   );
 }
 
-function SearchableSessionPicker({
-  sessions,
-  selectedId,
-  onSelect,
-}: {
-  sessions: LocalSession[];
-  selectedId: string;
-  onSelect: (session: LocalSession | null) => void;
-}) {
-  const selected = sessions.find((session) => session.id === selectedId) ?? null;
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const filteredSessions = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    return sessions
-      .filter((session) => !normalized || [session.title, session.cwd, session.id, session.modelProvider].some((value) => value.toLowerCase().includes(normalized)))
-      .slice(0, 30);
-  }, [query, sessions]);
-
-  useEffect(() => {
-    if (selected) setQuery(selected.title || selected.id);
-  }, [selected]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [open]);
-
-  return (
-    <div className="weixin-search-picker" ref={rootRef}>
-      <div className="weixin-search-input-wrap">
-        <Search className="weixin-search-input-icon h-4 w-4" />
-        <Input
-          aria-expanded={open}
-          aria-label={t("已有会话")}
-          className="h-10"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            if (selectedId) onSelect(null);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
-          placeholder={sessions.length ? t("搜索已有会话") : t("暂无可用的本地会话")}
-          value={query}
-        />
-        <ChevronDown className={`weixin-search-input-chevron h-4 w-4${open ? " is-open" : ""}`} />
-      </div>
-      {open ? (
-        <div className="weixin-search-menu weixin-session-menu" role="listbox">
-          {filteredSessions.length ? filteredSessions.map((session) => (
-            <button
-              aria-selected={session.id === selectedId}
-              className="weixin-search-option weixin-session-option"
-              key={session.id}
-              onClick={() => {
-                onSelect(session);
-                setQuery(session.title || session.id);
-                setOpen(false);
-              }}
-              type="button"
-            >
-              <strong>{session.title || t("未命名会话")}</strong>
-              <span>{session.cwd || t("未记录项目路径")}</span>
-              <small>{formatTime(session.updatedAtMs ?? 0)} · {session.modelProvider || t("provider 未记录")}</small>
-            </button>
-          )) : (
-            <div className="weixin-search-empty">{t("没有匹配的本地会话。")}</div>
-          )}
-        </div>
-      ) : null}
-    </div>
-  );
+/// 清单时间是 ISO 字符串（UTC），按本地时区显示成「2026-10-17 17:46」；解析失败原样返回。
+function formatMarketUpdatedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function WeixinConnectScreen({
-  form,
-  status,
-  qr,
-  sessions,
-  onFormChange,
-  onSave,
-  onQrLogin,
-  onStart,
-  onStop,
-  onChooseWorkDir,
-  onChooseCodexPath,
-  onUseDesktopCodexCli,
-  onOpenQr,
-  onCopyQr,
-}: {
-  form: BackendSettings;
-  status: WeixinConnectStatusResult | null;
-  qr: WeixinQrResult | null;
-  sessions: LocalSession[];
-  onFormChange: (value: BackendSettings) => void;
-  onSave: () => void;
-  onQrLogin: () => void;
-  onStart: () => void;
-  onStop: () => void;
-  onChooseWorkDir: () => void;
-  onChooseCodexPath: () => void;
-  onUseDesktopCodexCli: () => void;
-  onOpenQr: (url: string) => void;
-  onCopyQr: (url: string) => void;
-}) {
-  const [selectedSessionId, setSelectedSessionId] = useState("");
-  const workDirOptions = useMemo(
-    () => Array.from(new Set(sessions.map((session) => session.cwd.trim()).filter(Boolean))).sort(),
-    [sessions],
-  );
-  const runtimeState = status?.state ?? "stopped";
-  const running = ["starting", "running", "retrying"].includes(runtimeState);
-  const stopping = runtimeState === "stopping";
-  const statusLabel = {
-    starting: t("正在启动"),
-    running: t("运行中"),
-    retrying: t("正在重试"),
-    stopping: t("正在停止"),
-    error: t("异常"),
-    stopped: t("已停止"),
-  }[runtimeState] ?? runtimeState;
-
-  return (
-    <div className="weixin-connect-page">
-      <Panel className={`weixin-status-panel is-${runtimeState}`}>
-        <CardContent className="weixin-status-content">
-          <div className="weixin-connect-head">
-            <div className="weixin-status-primary">
-              <div className="weixin-status-icon" aria-hidden="true">
-                <MessageCircle className="h-5 w-5" />
-              </div>
-              <div>
-                <div className="section-heading-row">
-                  <h2>{t("个人微信连接")}</h2>
-                  <UiBadge variant={runtimeState === "running" ? "default" : runtimeState === "error" ? "outline" : "secondary"}>
-                    {statusLabel}
-                  </UiBadge>
-                </div>
-                <p className="muted">{status?.message ?? t("微信连接未启动。")}</p>
-              </div>
-            </div>
-            <div className="toolbar weixin-connect-actions">
-              <Button onClick={onSave} variant="outline">
-                <Save className="h-4 w-4" />
-                {t("保存")}
-              </Button>
-              <Button onClick={onQrLogin} variant="outline">
-                <ScanLine className="h-4 w-4" />
-                {form.weixinConnectToken ? t("重新登录") : t("扫码登录")}
-              </Button>
-              {running || stopping ? (
-                <Button disabled={stopping} onClick={onStop} variant="outline">
-                  <PowerOff className="h-4 w-4" />
-                  {stopping ? t("正在停止") : t("停止")}
-                </Button>
-              ) : (
-                <Button disabled={!form.weixinConnectToken} onClick={onStart}>
-                  <Play className="h-4 w-4" />
-                  {t("启动")}
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="weixin-runtime-meta">
-            <div>
-              <span>{t("账号")}</span>
-              <code title={status?.accountId || form.weixinConnectAccountId || t("未登录")}>
-                {status?.accountId || form.weixinConnectAccountId || t("未登录")}
-              </code>
-            </div>
-            <div>
-              <span>{t("已处理消息")}</span>
-              <strong>{status?.processedMessages ?? 0}</strong>
-            </div>
-            <div>
-              <span>{t("最近联系人")}</span>
-              <code title={status?.lastPeerId || t("暂无")}>{status?.lastPeerId || t("暂无")}</code>
-            </div>
-          </div>
-        </CardContent>
-      </Panel>
-
-      {qr?.qrContent ? (
-        <Panel>
-          <CardHeader>
-            <CardTitle>{qr.qrStatus === "scaned" ? t("已扫码，请在手机上确认") : t("微信扫码登录")}</CardTitle>
-            <CardDescription>{t("在手机微信中打开登录链接，或复制到可生成二维码的设备完成确认。")}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {qr.qrSvg ? (
-              <div className="weixin-qr-image" dangerouslySetInnerHTML={{ __html: qr.qrSvg }} />
-            ) : null}
-            <div className="weixin-qr-content">{qr.qrContent}</div>
-            <div className="toolbar">
-              <Button onClick={() => onOpenQr(qr.qrContent)}>
-                <ExternalLink className="h-4 w-4" />
-                {t("打开登录链接")}
-              </Button>
-              <Button onClick={() => onCopyQr(qr.qrContent)} variant="outline">
-                <Copy className="h-4 w-4" />
-                {t("复制链接")}
-              </Button>
-            </div>
-          </CardContent>
-        </Panel>
-      ) : null}
-
-      <Panel className="weixin-settings-panel">
-        <CardHeader className="weixin-settings-head">
-          <div>
-            <CardTitle>{t("连接设置")}</CardTitle>
-            <CardDescription>{t("每个微信联系人会映射到独立的 Codex 会话。")}</CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent className="weixin-connect-form">
-          <section className="weixin-form-section">
-            <div className="weixin-form-section-title">
-              <KeyRound className="h-4 w-4" />
-              <strong>{t("账号")}</strong>
-            </div>
-            <div className="weixin-form-fields">
-              <label className="field">
-                <span>{t("iLink API 地址")}</span>
-                <Input
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectBaseUrl: event.target.value })}
-                  value={form.weixinConnectBaseUrl}
-                />
-              </label>
-              <label className="field">
-                <span>{t("登录凭据")}</span>
-                <Input
-                  autoComplete="off"
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectToken: event.target.value })}
-                  placeholder={t("扫码后自动保存，也可粘贴已有 Bearer token")}
-                  type="password"
-                  value={form.weixinConnectToken}
-                />
-              </label>
-              <label className="field">
-                <span>{t("允许的微信用户 ID")}</span>
-                <Input
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectAllowFrom: event.target.value })}
-                  placeholder="user@im.wechat"
-                  value={form.weixinConnectAllowFrom}
-                />
-              </label>
-              <label className="field">
-                <span>{t("账号标识")}</span>
-                <Input
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectAccountId: event.target.value })}
-                  placeholder={t("扫码后自动填写")}
-                  value={form.weixinConnectAccountId}
-                />
-              </label>
-              <label className="field">
-                <span>{t("SKRouteTag")}</span>
-                <Input
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectRouteTag: event.target.value })}
-                  placeholder={t("仅在网关要求时填写")}
-                  value={form.weixinConnectRouteTag}
-                />
-              </label>
-            </div>
-          </section>
-
-          <section className="weixin-form-section">
-            <div className="weixin-form-section-title">
-              <MessageCircle className="h-4 w-4" />
-              <strong>{t("会话管理")}</strong>
-            </div>
-            <div className="weixin-form-fields">
-              <label className="field">
-                <span>{t("工作目录")}</span>
-                <div className="weixin-path-row">
-                  <SearchablePathPicker
-                    onChange={(value) => {
-                      setSelectedSessionId("");
-                      onFormChange({ ...form, weixinConnectWorkDir: value });
-                    }}
-                    options={workDirOptions}
-                    placeholder={t("搜索或输入工作目录")}
-                    value={form.weixinConnectWorkDir}
-                  />
-                  <Button onClick={onChooseWorkDir} size="icon" title={t("选择工作目录")} type="button" variant="outline">
-                    <ExternalLink className="h-4 w-4" />
-                  </Button>
-                </div>
-              </label>
-              <label className="field">
-                <span>{t("已有会话")}</span>
-                <SearchableSessionPicker
-                  onSelect={(session) => {
-                    setSelectedSessionId(session?.id ?? "");
-                    if (session?.cwd) onFormChange({ ...form, weixinConnectWorkDir: session.cwd });
-                  }}
-                  selectedId={selectedSessionId}
-                  sessions={sessions}
-                />
-                <small className="weixin-field-hint">{t("选择后自动带入该会话的工作目录，微信联系人仍保持独立会话。")}</small>
-              </label>
-              <label className="field">
-                <span>{t("模型")}</span>
-                <Input
-                  className="h-10"
-                  onChange={(event) => onFormChange({ ...form, weixinConnectModel: event.target.value })}
-                  placeholder={t("留空时使用 Codex 当前默认模型")}
-                  value={form.weixinConnectModel}
-                />
-              </label>
-              <label className="field">
-                <span>{t("沙箱权限")}</span>
-                <select
-                  className="field-select"
-                  onChange={(event) => onFormChange({
-                    ...form,
-                    weixinConnectSandbox: event.target.value as BackendSettings["weixinConnectSandbox"],
-                  })}
-                  value={form.weixinConnectSandbox}
-                >
-                  <option value="read-only">{t("只读")}</option>
-                  <option value="workspace-write">{t("允许修改工作目录")}</option>
-                  <option value="danger-full-access">{t("完全访问")}</option>
-                </select>
-              </label>
-            </div>
-          </section>
-
-          <section className="weixin-form-section">
-            <div className="weixin-form-section-title">
-              <Settings className="h-4 w-4" />
-              <strong>Codex CLI</strong>
-            </div>
-            <div className="weixin-form-fields">
-              <label className="field">
-                <span>{t("Codex CLI 路径")}</span>
-                <div className="weixin-path-row weixin-cli-path-row">
-                  <Input
-                    className="h-10"
-                    onChange={(event) => onFormChange({ ...form, weixinConnectCodexPath: event.target.value })}
-                    placeholder={t("留空时从 PATH 查找 codex")}
-                    value={form.weixinConnectCodexPath}
-                  />
-                  <Button
-                    className="weixin-bundled-cli-button"
-                    onClick={onUseDesktopCodexCli}
-                    size="sm"
-                    title={t("使用桌面版内置 CLI")}
-                    type="button"
-                    variant="secondary"
-                  >
-                    <PackageOpen className="h-4 w-4" />
-                    {t("使用桌面版内置 CLI")}
-                  </Button>
-                  <Button onClick={onChooseCodexPath} size="icon" title={t("选择 Codex CLI")} type="button" variant="outline">
-                    <ExternalLink className="h-4 w-4" />
-                  </Button>
-                </div>
-              </label>
-            </div>
-          </section>
-        </CardContent>
-      </Panel>
-    </div>
-  );
+/**
+ * 侧栏 Claude 行的播放键只看这几位；页面每 3 秒会刷新一次状态，其余字段变了不必让整个 App 重渲染。
+ */
+function sameClaudeRunState(
+  current: CommandResult<ClaudeLocalStatus> | null,
+  next: CommandResult<ClaudeLocalStatus>,
+): boolean {
+  if (!current || current.status !== next.status) return false;
+  return current.running === next.running
+    && current.claudeRunning === next.claudeRunning
+    && current.supported === next.supported
+    && current.nodeAvailable === next.nodeAvailable
+    && current.config?.enabled === next.config?.enabled;
 }
-
-function OverviewScreen({
-  overview,
-  pluginMarketplaceProgress,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  pluginMarketplaceProgress: TaskProgress;
-  actions: Actions;
-}) {
-  const health = healthItems(overview);
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("健康检查")} detail={t("概览只展示关键问题，具体配置在对应页面处理")} />
-        <CardContent>
-          <div className="health-grid">
-            <div className={`health-item ${overview?.codex_version ? "ok" : "needs-fix"}`}>
-              {overview?.codex_version ? <CheckCircle2 className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-              <div>
-                <strong>{t("Codex 版本")}</strong>
-                <span>{overview?.codex_version ?? t("未检测到 Codex 应用版本。")}</span>
-              </div>
-              <Badge status={overview?.codex_version ? "ok" : "not_checked"} />
-            </div>
-            {health.map((item) => (
-              <div className={`health-item ${item.ok ? "ok" : "needs-fix"}`} key={item.title}>
-                {item.ok ? <CheckCircle2 className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-                <div>
-                  <strong>{item.title}</strong>
-                  <span>{item.detail}</span>
-                </div>
-                <Badge status={item.status} />
-              </div>
-            ))}
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.checkHealth()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("检查")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>
-              <Wrench className="h-4 w-4" />
-              {t("修复入口")}
-            </Button>
-            <Button disabled={pluginMarketplaceProgress.active} variant="secondary" onClick={() => void actions.repairPluginMarketplace()}>
-              {pluginMarketplaceProgress.active ? t("正在修复…") : t("修复插件市场")}
-            </Button>
-          </Toolbar>
-          <TaskProgressBox progress={pluginMarketplaceProgress} title={t("插件市场修复进度")} />
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("最近启动")} detail={overview?.logs_path ?? t("暂无状态文件")} />
-        <CardContent>
-          <LatestLaunch status={overview?.latest_launch ?? null} />
-          <Toolbar>
-            <Button onClick={() => void actions.launch()}>
-              <Rocket className="h-4 w-4" />
-              {t("启动 Codex++")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.goLogs()}>
-              {t("打开关于")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function RelayEnvironmentScreen({ result, actions }: { result: RelayEnvironmentResult | null; actions: Actions }) {
-  const proxyVariables = result?.proxyEnvironment.variables ?? [];
-  const proxyVariableLabels = proxyVariables.map((item) => {
-    const source = item.source === "user" ? t("用户环境") : item.source === "system" ? t("系统环境") : t("进程环境");
-    return tf("{0}（{1}）", [item.name, source]);
-  });
-  const checks = [
-    {
-      id: "clash-verge-tun",
-      title: t("Clash Verge Rev TUN 模式"),
-      passed: result ? !result.clashVergeTun.enabled : false,
-      detail: result
-        ? result.clashVergeTun.enabled
-          ? tf("检测到 TUN 模式已开启，请在 Clash Verge Rev 中关闭。配置：{0}", [result.clashVergeTun.configPath || t("未记录路径")])
-          : result.clashVergeTun.configPath
-            ? tf("TUN 模式已关闭。配置：{0}", [result.clashVergeTun.configPath])
-            : t("未发现 Clash Verge Rev 配置，按未开启处理。")
-        : t("等待检测。"),
-    },
-    {
-      id: "proxy-environment",
-      title: t("系统代理环境变量"),
-      passed: result ? proxyVariables.length === 0 : false,
-      detail: result
-        ? proxyVariables.length
-          ? tf("检测到代理环境变量：{0}。请清理后重新启动 Codex++。", [proxyVariableLabels.join(t("、"))])
-          : t("未检测到 HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY 或 FTP_PROXY。")
-        : t("等待检测。"),
-    },
-    {
-      id: "codex-dotenv",
-      title: t("Codex .env 文件"),
-      passed: result ? !result.codexEnvFile.exists : false,
-      detail: result
-        ? result.codexEnvFile.exists
-          ? tf("检测到可能干扰供应商配置的 .env 文件：{0}", [result.codexEnvFile.path])
-          : tf("未发现 .env 文件：{0}", [result.codexEnvFile.path])
-        : t("等待检测。"),
-    },
-  ];
-  const allPassed = Boolean(result) && checks.every((check) => check.passed);
-
-  return (
-    <Panel>
-      <CardHead
-        title={t("中转站环境配置检测")}
-        detail={result ? (allPassed ? t("三项检测全部通过") : t("检测到需要处理的环境问题")) : t("正在读取本机环境")}
-      />
-      <CardContent>
-        <div className="relay-environment-checks">
-          {checks.map((check) => (
-            <div className={`relay-environment-check ${result ? (check.passed ? "ok" : "failed") : "pending"}`} key={check.id}>
-              <div className="relay-environment-check-icon">
-                {result ? (check.passed ? <CheckCircle2 className="h-5 w-5" /> : <ShieldAlert className="h-5 w-5" />) : <RefreshCw className="h-5 w-5" />}
-              </div>
-              <div className="relay-environment-check-copy">
-                <strong>{check.title}</strong>
-                <span>{check.detail}</span>
-              </div>
-              <Badge status={result ? (check.passed ? "ok" : "failed") : "not_checked"} />
-            </div>
-          ))}
-        </div>
-        <Toolbar>
-          <Button onClick={() => void actions.refreshRelayEnvironment()}>
-            <RefreshCw className="h-4 w-4" />
-            {t("重新检测")}
-          </Button>
-        </Toolbar>
-      </CardContent>
-    </Panel>
-  );
-}
-
-function RelayScreen({
-  settings: _settings,
-  relayFiles,
-  envConflicts,
-  ccsProviders,
-  form,
-  actions,
-}: {
-  settings: SettingsResult | null;
-  relayFiles: RelayFilesResult | null;
-  envConflicts: EnvConflictsResult | null;
-  ccsProviders: CcsProvidersResult | null;
-  form: BackendSettings;
-  actions: Actions;
-}) {
-  const normalized = normalizeSettings(form);
-  const [detailProfileId, setDetailProfileId] = useState<string | null>(null);
-  const [newProfileDraft, setNewProfileDraft] = useState<RelayProfile | null>(null);
-  const [thirdPartyImportOpen, setThirdPartyImportOpen] = useState(false);
-  const detailProfile = newProfileDraft || (detailProfileId
-    ? normalized.relayProfiles.find((profile) => profile.id === detailProfileId) || null
-    : null);
-  const isNewProfile = !!newProfileDraft;
-  const saveRelaySettings = async (next: BackendSettings) => {
-    return actions.saveSettingsValue(next, true);
-  };
-  const createNewAggregateProfile = () => {
-    const draft = createAggregateRelayProfile(normalized);
-    setDetailProfileId(null);
-    setNewProfileDraft(draft);
-    if (!normalizeAggregateConfig(draft.aggregate, aggregateMemberCandidates(normalized, draft.id)).members.length) {
-      void actions.showMessage(
-        t("添加聚合供应商"),
-        t("已打开聚合供应商详情；请先添加或完善至少 1 个普通 API 供应商的 Base URL / Key，再勾选为成员。"),
-        "failed",
-      );
-    }
-  };
-  const editRelayProfile = async (profileId: string) => {
-    setNewProfileDraft(null);
-    setDetailProfileId(
-      normalized.relayProfiles.some((item) => item.id === profileId) ? profileId : null,
-    );
-  };
-  useEffect(() => {
-    if (!newProfileDraft && detailProfileId && !normalized.relayProfiles.some((profile) => profile.id === detailProfileId)) {
-      setDetailProfileId(null);
-    }
-  }, [detailProfileId, newProfileDraft, normalized.relayProfiles]);
-  useEffect(() => {
-    if (!newProfileDraft && detailProfileId === normalized.activeRelayId) {
-      void actions.refreshRelayFiles();
-    }
-  }, [detailProfileId, newProfileDraft, normalized.activeRelayId]);
-  const openThirdPartyImport = () => {
-    setThirdPartyImportOpen((open) => !open);
-    if (!ccsProviders) void actions.refreshCcsProviders(true);
-  };
-
-  if (detailProfile) {
-    return (
-      <RelayProfileDetail
-        profile={detailProfile}
-        relayFiles={!isNewProfile && detailProfile.id === normalized.activeRelayId ? relayFiles : null}
-        form={normalized}
-        isNew={isNewProfile}
-        onBack={() => {
-          setNewProfileDraft(null);
-          setDetailProfileId(null);
-        }}
-        onFormChange={saveRelaySettings}
-        onSaved={() => {
-          setNewProfileDraft(null);
-          setDetailProfileId(null);
-        }}
-        actions={actions}
-      />
-    );
-  }
-
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("供应商列表")} detail={tf("{0} 个供应商配置；可拖动排序，点编辑进入详情", [normalized.relayProfiles.length])} />
-        <CardContent>
-          <EnvConflictNotice envConflicts={envConflicts} actions={actions} />
-          <label className="switch-row relay-master-switch">
-            <input
-              checked={normalized.relayProfilesEnabled}
-              onChange={(event) => {
-                const next = { ...normalized, relayProfilesEnabled: event.currentTarget.checked };
-                void saveRelaySettings(next);
-              }}
-              type="checkbox"
-            />
-            <span>
-              <strong>{t("启用供应商配置切换")}</strong>
-              <small>{t("关闭后本工具不会在手动切换时写入 Codex 的 config.toml / auth.json；启动 Codex 时始终不会自动改这些文件。")}</small>
-            </span>
-            <ToggleVisual />
-          </label>
-          <div className="relay-add-row">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setNewProfileDraft(createRelayProfile(normalized));
-                setDetailProfileId(null);
-              }}
-            >
-              <Plus className="h-4 w-4" />
-              {t("添加供应商")}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={createNewAggregateProfile}
-            >
-              <Plus className="h-4 w-4" />
-              {t("添加聚合供应商")}
-            </Button>
-            <div className="third-party-import">
-              <Button
-                onClick={openThirdPartyImport}
-                variant="secondary"
-              >
-                <Download className="h-4 w-4" />
-                {t("从第三方导入")}
-              </Button>
-              {thirdPartyImportOpen ? (
-                <div className="third-party-import-menu">
-                  <button
-                    disabled={!ccsProviders?.providers.length}
-                    onClick={() => {
-                      setThirdPartyImportOpen(false);
-                      void actions.importCcsProviders();
-                    }}
-                    type="button"
-                  >
-                    <strong>ccswitch</strong>
-                    <span>{ccsProviderSummary(ccsProviders)}</span>
-                  </button>
-                  <button
-                    onClick={() => void actions.refreshCcsProviders()}
-                    type="button"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    {t("刷新列表")}
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          </div>
-          <RelayProfileList
-            form={normalized}
-            onEdit={(profileId) => void editRelayProfile(profileId)}
-            onFormChange={saveRelaySettings}
-            disabled={!normalized.relayProfilesEnabled || actions.relaySwitching}
-            actions={actions}
-          />
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function EnvConflictNotice({
-  envConflicts,
-  actions,
-}: {
-  envConflicts: EnvConflictsResult | null;
-  actions: Actions;
-}) {
-  const conflicts = envConflicts?.conflicts ?? [];
-  if (!conflicts.length) return null;
-  const names = Array.from(new Set(conflicts.map((conflict) => conflict.name))).sort();
-  return (
-    <div className="env-conflict-notice">
-      <div className="env-conflict-icon">
-        <ShieldAlert className="h-4 w-4" />
-      </div>
-      <div className="env-conflict-body">
-        <strong>{t("检测到 OPENAI 环境变量")}</strong>
-        <p>{t("这些变量可能覆盖当前供应商写入的 config.toml / auth.json；CODEX_HOME 不会被清理。")}</p>
-        <div className="env-conflict-tags">
-          {conflicts.map((conflict) => (
-            <span key={`${conflict.source}-${conflict.name}`}>
-              {conflict.name}
-              <small>{envConflictSourceLabel(conflict.source)}</small>
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="env-conflict-actions">
-        <Button onClick={() => void actions.removeEnvConflicts(names)} size="sm">
-          <Trash2 className="h-4 w-4" />
-          {t("删除")}
-        </Button>
-        <Button onClick={() => void actions.refreshEnvConflicts(false)} size="sm" variant="secondary">
-          <RefreshCw className="h-4 w-4" />
-          {t("检测")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function envConflictSourceLabel(source: string): string {
-  if (source === "process") return t("当前进程");
-  if (source === "user") return t("用户环境");
-  return source || t("环境变量");
-}
-
-function EnhanceScreen({
-  dirty,
-  form,
-  pluginMarketplaceProgress,
-  remotePluginMarketplace,
-  remotePluginMarketplaceProgress,
-  onFormChange,
-  actions,
-}: {
-  dirty: boolean;
-  form: BackendSettings;
-  pluginMarketplaceProgress: TaskProgress;
-  remotePluginMarketplace: RemotePluginMarketplaceResult | null;
-  remotePluginMarketplaceProgress: TaskProgress;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const setEnhanceFlag = (key: keyof BackendSettings, value: boolean) => onFormChange({ ...form, [key]: value });
-  const setPersistedEnhanceFlag = (key: keyof BackendSettings, value: boolean) => {
-    const next = { ...form, [key]: value };
-    onFormChange(next);
-    void actions.saveSettingsValue(next, true);
-  };
-  const masterEnabled = form.enhancementsEnabled;
-  const patchMode = form.launchMode === "patch";
-  const remoteMarketplaceStatus = remotePluginMarketplace?.marketplaceRoot
-    ? remotePluginMarketplace.configRegistered
-      ? t("已注册")
-      : t("已缓存未注册")
-    : t("未发现缓存");
-  const remoteMarketplaceSummary = remotePluginMarketplace?.marketplaceRoot
-    ? tf("已缓存 {0} 个插件 / {1} 个技能。", [
-        String(remotePluginMarketplace.pluginCount),
-        String(remotePluginMarketplace.skillCount),
-      ])
-    : t("未发现本地缓存；点击按钮会从 Codex++ 内置快照释放并注册，无需官方账号预缓存。");
-  return (
-    <>
-      <Panel className="enhance-panel">
-        <CardHead title={t("Codex增强")} detail={t("会话删除、导出和用户脚本等界面能力")} />
-        <CardContent className="enhance-content">
-          <div className="enhance-control-deck">
-            <section className="enhance-control-section">
-              <div className="enhance-control-heading">
-                <strong>{t("基础设置")}</strong>
-              </div>
-              <div className="enhance-control-list">
-                <label className="switch-row compact">
-                  <input
-                    checked={form.enhancementsEnabled}
-                    onChange={(event) => onFormChange({ ...form, enhancementsEnabled: event.currentTarget.checked })}
-                    type="checkbox"
-                  />
-                  <span>
-                    <strong>{t("启用 Codex增强")}</strong>
-                    <small>{t("关闭后会停用删除、导出、插件相关和菜单位置增强。")}</small>
-                  </span>
-                  <ToggleVisual />
-                </label>
-              </div>
-            </section>
-            <section className="enhance-control-section enhance-mode-section">
-              <div className="enhance-control-heading">
-                <strong>{t("Codex增强模式")}</strong>
-              </div>
-              <ModeSelector launchMode={form.launchMode} actions={actions} />
-              {form.launchMode === "relay" ? (
-                <div className="hint-line enhance-mode-hint">
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>{t("当前为兼容增强模式，插件市场解锁不会启用；其他页面功能仍可用。")}</span>
-                </div>
-              ) : null}
-            </section>
-          </div>
-          <div className="enhance-feature-groups">
-            <FeatureGroup title={t("插件与模型")} detail={t("管理插件市场、模型列表和服务档位相关增强。")}>
-              <FeatureToggle title={t("插件市场解锁")} detail={t("API Key 模式下扩展插件市场请求，尽量显示完整插件列表；官方/混合模式通常不需要。")} checked={form.codexAppPluginMarketplaceUnlock} disabled={!masterEnabled || !patchMode} onChange={(value) => setEnhanceFlag("codexAppPluginMarketplaceUnlock", value)} />
-              <FeatureToggle title={t("模型白名单解锁")} detail={t("从环境变量和 config.toml 的 /v1/models 拉取模型并补进模型列表。")} checked={form.codexAppModelWhitelistUnlock} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppModelWhitelistUnlock", value)} />
-              <FeatureToggle title={t("Fast 按钮")} detail={t("显示服务模式切换按钮；Fast 仅支持 gpt-5.4 / gpt-5.5，其他模型按 Standard 发送。")} checked={form.codexAppServiceTierControls} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppServiceTierControls", value)} />
-              <div className="feature-action-row">
-                <div>
-                  <strong>{t("官方远端插件缓存")}</strong>
-                  <small>{t("使用 Codex++ 内置快照补齐远端插件，API 模式也可显示和安装 Product Design 插件。")}</small>
-                  <small>{remoteMarketplaceSummary}</small>
-                </div>
-                <Badge status={remotePluginMarketplace?.configRegistered ? "ok" : "not_checked"} />
-                <Button
-                  disabled={remotePluginMarketplaceProgress.active}
-                  onClick={() => void actions.repairRemotePluginMarketplace()}
-                  variant="secondary"
-                >
-                  {remotePluginMarketplaceProgress.active ? t("正在处理…") : t("释放并注册内置缓存")}
-                </Button>
-                <Button
-                  disabled={remotePluginMarketplaceProgress.active}
-                  onClick={() => void actions.refreshRemotePluginMarketplace()}
-                  variant="outline"
-                >
-                  {t("刷新")}
-                </Button>
-                <span className="feature-action-status">{remoteMarketplaceStatus}</span>
-              </div>
-            </FeatureGroup>
-            <FeatureGroup title={t("对话与输入")} detail={t("调整会话管理、输入行为和对话阅读体验。")}>
-              <FeatureToggle title={t("会话删除")} detail={t("在会话列表悬停显示删除按钮，并支持撤销。")} checked={form.codexAppSessionDelete} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppSessionDelete", value)} />
-              <FeatureToggle title={t("Markdown 导出")} detail={t("在会话列表显示导出按钮，导出带时间戳的 Markdown。")} checked={form.codexAppMarkdownExport} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppMarkdownExport", value)} />
-              <FeatureToggle title={t("粘贴修复")} detail={t("从 Word 等富文本粘贴到 Codex composer 时只保留纯文本，避免被识别为图片/文件附件。需重启 Codex 才生效。")} checked={form.codexAppPasteFix} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppPasteFix", value)} />
-              <FeatureToggle title={t("会话 ID 标识")} detail={t("在侧边栏会话标题前显示短 ID 和 UUIDv7 创建时间，方便定位历史会话。")} checked={form.codexAppThreadIdBadge} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppThreadIdBadge", value)} />
-              <FeatureToggle title={t("对话居中宽度")} detail={t("把主对话和输入框限制到固定最大宽度，适合大屏阅读。")} checked={form.codexAppConversationView} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppConversationView", value)} />
-              <FeatureToggle title={t("切换对话保留位置")} detail={t("切换 thread 时恢复上一次浏览位置。")} checked={form.codexAppThreadScrollRestore} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppThreadScrollRestore", value)} />
-            </FeatureGroup>
-            <FeatureGroup title={t("悬浮球")} detail={t("控制下一步建议与回答大纲。")}>
-              <FeatureToggle title="Stepwise" detail={t("根据当前回答生成下一步建议。")} checked={form.codexAppStepwiseEnabled} disabled={!masterEnabled} onChange={(value) => setPersistedEnhanceFlag("codexAppStepwiseEnabled", value)} />
-              <FeatureToggle title={t("回答大纲")} detail={t("整理当前回答的结构。")} checked={form.codexAppAnswerOutlineEnabled} disabled={!masterEnabled} onChange={(value) => setPersistedEnhanceFlag("codexAppAnswerOutlineEnabled", value)} />
-            </FeatureGroup>
-            <FeatureGroup title={t("界面与启动")} detail={t("控制语言、启动速度和 Codex 原生界面调整。")}>
-              {isWindowsPlatform ? <FeatureToggle title={t("桌宠跟随真实鼠标")} detail={t("仅支持 V2 桌宠；不会修改宠物文件。将 V2 的 Computer Use 光标朝向动作映射到真实鼠标，V1 开启后安全不生效；拖拽、原生悬停或 Computer Use 活跃时自动让步。")} checked={form.codexAppPetRealMouseLook} disabled={!masterEnabled} onChange={(value) => setPersistedEnhanceFlag("codexAppPetRealMouseLook", value)} /> : null}
-              <FeatureToggle title={t("强制中文界面")} detail={t("强制启用 Codex App 内置 zh-CN 语言包，避免 Statsig/VPN 不通时回退英文。需重启 Codex 才能完整生效。")} checked={form.codexAppForceChineseLocale} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppForceChineseLocale", value)} />
-              <FeatureToggle title={t("快速启动")} detail={t("默认关闭；无 VPN 时可开启，让 Statsig 初始化快速失败，减少启动时长。需重启 Codex 才生效。")} checked={form.codexAppFastStartup} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppFastStartup", value)} />
-              <FeatureToggle title={t("原生菜单汉化")} detail={t("启动时通过本地主进程调试端口汉化 Codex 原生菜单；不修改安装包。需重启 Codex 才生效。")} checked={form.codexAppNativeMenuLocalization} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppNativeMenuLocalization", value)} />
-            </FeatureGroup>
-            <FeatureGroup title={t("远程项目")} detail={t("连接 Zed Remote 和 upstream worktree 辅助能力。")}>
-              <FeatureToggle title="Zed Remote open" detail={t("远程 SSH 文件引用可直接用 Zed Remote Development 打开。")} checked={form.codexAppZedRemoteOpen} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppZedRemoteOpen", value)} />
-              <FeatureToggle title={t("Zed 项目记录")} detail={t("维护 Codex++ 自己的远程项目最近列表。")} checked={form.zedRemoteProjectRegistryEnabled} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("zedRemoteProjectRegistryEnabled", value)} />
-              <FeatureToggle title={t("同步 Zed settings")} detail={t("高级选项，默认关闭；当前实现不主动改写 Zed settings。")} checked={form.zedRemoteSyncToZedSettings} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("zedRemoteSyncToZedSettings", value)} />
-              <FeatureToggle title="Upstream worktree" detail={t("从最新 upstream 分支创建 Git worktree。")} checked={form.codexAppUpstreamWorktreeCreate} disabled={!masterEnabled} onChange={(value) => setEnhanceFlag("codexAppUpstreamWorktreeCreate", value)} />
-              <div className="feature-select-row">
-                <Field label={t("Zed 默认打开策略")}>
-                  <AppSelect
-                    disabled={!masterEnabled}
-                    onChange={(value) => onFormChange({ ...form, zedRemoteOpenStrategy: value })}
-                    options={[
-                      { value: "addToFocusedWorkspace", label: t("加入当前工作区") },
-                      { value: "reuseWindow", label: t("复用窗口") },
-                      { value: "newWindow", label: t("新窗口") },
-                      { value: "default", label: t("Zed 默认行为") },
-                    ]}
-                    value={form.zedRemoteOpenStrategy}
-                  />
-                </Field>
-              </div>
-            </FeatureGroup>
-          </div>
-          <div className="enhance-utility-row">
-            <div>
-              <Wrench className="h-4 w-4" />
-              <span>{t("新机器没有本地插件市场时，可从 openai/plugins 初始化到当前 CODEX_HOME。")}</span>
-            </div>
-            <Button disabled={pluginMarketplaceProgress.active} variant="secondary" onClick={() => void actions.repairPluginMarketplace()}>
-              {pluginMarketplaceProgress.active ? t("正在修复…") : t("修复插件市场")}
-            </Button>
-          </div>
-          <TaskProgressBox progress={pluginMarketplaceProgress} title={t("插件市场修复进度")} />
-          <TaskProgressBox progress={remotePluginMarketplaceProgress} title={t("官方远端插件缓存进度")} />
-          <div className="hint-line enhance-footer-hint">
-            <Info className="h-4 w-4" />
-            <span>{t("如果使用官方模式或官方混入 API 模式，通常不需要开启插件市场解锁。")}</span>
-          </div>
-          {dirty ? (
-            <div className="enhance-save-bar">
-              <span>{t("Codex增强")}</span>
-              <Button onClick={() => void actions.saveSettings()}>
-                <Save className="h-4 w-4" />
-                {t("保存增强设置")}
-              </Button>
-            </div>
-          ) : null}
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function DreamSkinScreen({
-  form,
-  library,
-  market,
-  community,
-  draft,
-  dirty,
-  pendingRestart,
-  selectedTheme,
-  status,
-  verification,
-  onFormChange,
-  onDraftChange,
-  actions,
-}: {
-  form: BackendSettings;
-  library: DreamSkinThemeLibrary | null;
-  market: DreamSkinMarketResult | null;
-  community: DreamSkinCommunityResult | null;
-  draft: DreamSkinThemeDraft | null;
-  dirty: boolean;
-  pendingRestart: PendingDreamSkinRestart | null;
-  selectedTheme: string;
-  status: DreamSkinRuntimeResult | null;
-  verification: DreamSkinVerificationResult | null;
-  onFormChange: (value: BackendSettings) => void;
-  onDraftChange: (value: DreamSkinThemeDraft | null) => void;
-  actions: Actions;
-}) {
-  const [themeView, setThemeView] = useState<"market" | "community" | "local">("community");
-  const companionInputRef = useRef<HTMLInputElement>(null);
-  const [companionError, setCompanionError] = useState("");
-  const masterEnabled = form.enhancementsEnabled;
-  const theme = draft?.config ?? defaultDreamSkinTheme();
-  const themeColors = theme.colors ?? defaultDreamSkinColors();
-  const customImagePath = draft?.imagePath.trim() ?? "";
-  const previewUrl = customImagePath
-    ? convertFileSrc(customImagePath)
-    : isWindowsPlatform
-      ? dreamSkinWindowsPreviewUrl
-      : dreamSkinMacPreviewUrl;
-  const selectedItem = library?.themes.find((item) => item.key === selectedTheme) ?? null;
-  const savedThemeSelected = selectedItem?.kind === "stored";
-  const updateTheme = (next: DreamSkinThemeConfig) => {
-    if (draft) onDraftChange({ ...draft, config: next });
-  };
-  const updateThemeText = (
-    key: "id" | "name" | "brandSubtitle" | "tagline" | "projectPrefix" | "projectLabel" | "statusText" | "quote",
-    value: string,
-  ) => updateTheme({ ...theme, [key]: value });
-  const updateThemeColor = (key: keyof DreamSkinColors, value: string) => {
-    updateTheme({ ...theme, colors: { ...themeColors, [key]: value } });
-  };
-  const themeAppearance = theme.appearance === "light" || theme.appearance === "dark"
-    ? theme.appearance
-    : "auto";
-  const windowsAccent = typeof theme.palette?.accent === "string" ? theme.palette.accent : "";
-  const updateWindowsAccent = (value: string) => {
-    const palette = { ...(theme.palette ?? {}) };
-    if (value.trim()) palette.accent = value;
-    else delete palette.accent;
-    const next: DreamSkinThemeConfig = { ...theme, palette };
-    if (!Object.keys(palette).length) delete next.palette;
-    updateTheme(next);
-  };
-  const companion = theme.companion;
-  const companionDataUrl = typeof companion?.dataUrl === "string" ? companion.dataUrl : "";
-  const companionEnabled = Boolean(companionDataUrl) && companion?.enabled !== false;
-  const updateCompanion = (patch: Partial<NonNullable<DreamSkinThemeConfig["companion"]>>) => {
-    const nextCompanion = {
-      dataUrl: companionDataUrl,
-      enabled: companion?.enabled ?? true,
-      width: companion?.width ?? 96,
-      side: companion?.side ?? "right",
-      offsetX: companion?.offsetX ?? 0,
-      offsetY: companion?.offsetY ?? 4,
-      ...patch,
-    };
-    updateTheme({ ...theme, companion: nextCompanion });
-  };
-  const clearCompanion = () => {
-    const next = { ...theme };
-    delete next.companion;
-    setCompanionError("");
-    updateTheme(next);
-  };
-  const chooseCompanion = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file) return;
-    if (!dreamSkinCompanionMimeTypes.has(file.type)) {
-      setCompanionError(t("仅支持 PNG、JPEG、WebP 或 GIF 图片"));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === "string" ? reader.result : "";
-      if (!dataUrl || dataUrl.length > dreamSkinCompanionDataUrlLimit) {
-        setCompanionError(t("图片过大，请选择 180 KB 以内的图片"));
-        return;
-      }
-      setCompanionError("");
-      updateCompanion({ dataUrl });
-    };
-    reader.onerror = () => setCompanionError(t("读取图片失败，请重新选择"));
-    reader.readAsDataURL(file);
-  };
-  const stateLabel = dreamSkinStateLabel(status?.state ?? "not_running");
-  const runtimeChecks = status?.checks ?? [];
-  const verificationChecks = verification?.checks ?? [];
-
-  return (
-    <>
-      <Panel className="dream-skin-panel dream-skin-attribution-panel">
-        <CardContent className="dream-skin-attribution-content">
-          <p className="dream-skin-attribution-line">
-            {t("项目来源：Fei-Away/Codex-Dream-Skin · 原作者 Fei-Away · MIT License · 第三方图片需自行确认授权")}
-          </p>
-        </CardContent>
-      </Panel>
-
-      <Panel className="dream-skin-panel">
-        <CardHead title={t("运行状态")} detail={t("配置保存在 Codex++，实时操作通过本机回环 CDP 执行")} />
-        <CardContent>
-          <div className="dream-skin-runtime-grid">
-            <label className="switch-row compact">
-              <input
-                checked={form.codexAppDreamSkinEnabled}
-                disabled={!masterEnabled}
-                onChange={(event) => onFormChange({
-                  ...form,
-                  codexAppDreamSkinEnabled: event.currentTarget.checked,
-                  codexAppDreamSkinPaused: false,
-                })}
-                type="checkbox"
-              />
-              <span>
-                <strong>{t("启用 Codex 皮肤")}</strong>
-                <small>{t("应用会保存当前图片与主题配置；恢复原始外观不会删除主题。")}</small>
-              </span>
-              <ToggleVisual />
-            </label>
-            <div className={`dream-skin-runtime-state is-${status?.state ?? "not_running"}`}>
-              {dreamSkinCheckIcon(status?.state === "pass" ? "pass" : status?.state === "fail" ? "fail" : "warning")}
-              <span>
-                <small>{t("当前状态")}</small>
-                <strong>{stateLabel}</strong>
-              </span>
-              <Badge status={status?.liveApplied ? "ok" : status?.paused ? "disabled" : "not_checked"} />
-            </div>
-          </div>
-          {!masterEnabled ? (
-            <div className="hint-line">
-              <Info className="h-4 w-4" />
-              <span>{t("请先在 Codex增强 页面开启总开关。")}</span>
-            </div>
-          ) : null}
-          <Toolbar>
-            <Button disabled={!masterEnabled || !draft} onClick={() => void actions.activateDreamSkinTheme()} title={t("保存并应用主题；需要重启时只会标记为待应用")}>
-              <Play className="h-4 w-4" />
-              {t("应用皮肤")}
-            </Button>
-            <Button variant="outline" onClick={() => void actions.restoreDreamSkin()}>
-              <RotateCcw className="h-4 w-4" />
-              {t("恢复 Codex 外观")}
-            </Button>
-            <Button size="icon" title={t("刷新状态")} variant="outline" onClick={() => void actions.refreshDreamSkinStatus()}>
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </Toolbar>
-          {pendingRestart ? (
-            <div className="dream-skin-pending-state" role="status">
-              <Rocket className="h-5 w-5" aria-hidden="true" />
-              <div>
-                <strong>{t("待应用主题")}：{pendingRestart.pendingThemeName}</strong>
-                <small>
-                  {t("当前运行")}：{pendingRestart.currentThemeName}。{t("配置已保存，可以继续浏览和编辑，稍后重启即可生效。")}
-                </small>
-              </div>
-              <Button onClick={() => void actions.restart()}>
-                <Rocket className="h-4 w-4" />
-                {t("重启并应用")}
-              </Button>
-            </div>
-          ) : null}
-        </CardContent>
-      </Panel>
-
-      <Panel className="dream-skin-panel">
-        <CardHead title={t("图片与主题")} detail={t("自定义图片会被导入 Codex++ 托管目录；主题字段与目标项目 theme.json 对齐")} />
-        <CardContent>
-          <div aria-label={t("主题视图")} className="dream-skin-view-tabs" role="tablist">
-            <button
-              aria-selected={themeView === "community"}
-              className={themeView === "community" ? "is-active" : ""}
-              onClick={() => setThemeView("community")}
-              role="tab"
-              type="button"
-            >
-              <Github className="h-4 w-4" />
-              {t("DreamSkin 社区")}
-              <span>{community?.items.length ?? 0}</span>
-            </button>
-            <button
-              aria-selected={themeView === "market"}
-              className={themeView === "market" ? "is-active" : ""}
-              onClick={() => setThemeView("market")}
-              role="tab"
-              type="button"
-            >
-              <Store className="h-4 w-4" />
-              {t("主题市场")}
-              <span>{market?.themes.length ?? 0}</span>
-            </button>
-            <button
-              aria-selected={themeView === "local"}
-              className={themeView === "local" ? "is-active" : ""}
-              onClick={() => setThemeView("local")}
-              role="tab"
-              type="button"
-            >
-              <Palette className="h-4 w-4" />
-              {t("我的主题")}
-              <span>{library?.themes.length ?? 0}</span>
-            </button>
-          </div>
-
-          {themeView === "community" ? (
-            <DreamSkinCommunitySection
-              community={community}
-              actions={actions}
-              onInstalled={() => setThemeView("local")}
-            />
-          ) : themeView === "market" ? (
-            <section className="dream-skin-market">
-              <div className="dream-skin-library-head">
-                <div>
-                  <strong>{t("社区主题")}</strong>
-                  <small>
-                    {market?.updatedAt
-                      ? tf("清单更新于 {0}，安装后会保存到“我的主题”。", [market.updatedAt])
-                      : t("从 CodexPlusPlus-Themes 仓库加载可安装主题。")}
-                  </small>
-                </div>
-                <Toolbar>
-                  <Button onClick={() => void actions.refreshDreamSkinMarket()} variant="secondary">
-                    <RefreshCw className="h-4 w-4" />
-                    {t("刷新市场")}
-                  </Button>
-                  <Button onClick={() => void actions.openExternalUrl(market?.repositoryUrl || "https://github.com/BigPizzaV3/CodexPlusPlus-Themes")} variant="outline">
-                    <Github className="h-4 w-4" />
-                    {t("投稿主题")}
-                  </Button>
-                </Toolbar>
-              </div>
-              {market?.cached || market?.warning ? (
-                <div className="dream-skin-market-warning">
-                  <Info className="h-4 w-4" />
-                  <span>{market.warning || t("远程仓库暂不可用，当前显示本地缓存。")}</span>
-                </div>
-              ) : null}
-              {market?.themes.length ? (
-                <div className="dream-skin-market-grid">
-                  {market.themes.map((item) => (
-                    <DreamSkinMarketCard
-                      actions={actions}
-                      key={item.id}
-                      onInstalled={() => setThemeView("local")}
-                      theme={item}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="empty">
-                  {market?.status === "failed" ? market.message : t("正在加载主题市场…")}
-                </div>
-              )}
-            </section>
-          ) : (
-            <>
-          <section className="dream-skin-theme-library">
-            <div className="dream-skin-library-head">
-              <div>
-                <strong>{t("我的主题")}</strong>
-                <small>
-                  {pendingRestart
-                    ? t("选择其他卡片可继续调整待应用主题；当前界面不会自动重启。")
-                    : t("选择卡片只会载入草稿；需要完整切换时会保存为待应用主题。")}
-                </small>
-              </div>
-              <Toolbar>
-                <Button variant="outline" onClick={() => void actions.importDreamSkinThemePackage()}>
-                  <PackageOpen className="h-4 w-4" />
-                  {t("导入主题包")}
-                </Button>
-                <Button
-                  disabled={!masterEnabled || !draft}
-                  onClick={() => void actions.activateDreamSkinTheme()}
-                  title={t("保存主题；需要重启时不会打断当前操作")}
-                >
-                  <Play className="h-4 w-4" />
-                  {pendingRestart ? t("更新待应用") : t("应用主题")}
-                </Button>
-              </Toolbar>
-            </div>
-            <div className="dream-skin-theme-list">
-              {(library?.themes ?? []).map((item) => {
-                const cardPreview = item.previewPath
-                  ? convertFileSrc(item.previewPath)
-                  : isWindowsPlatform
-                    ? dreamSkinWindowsPreviewUrl
-                    : dreamSkinMacPreviewUrl;
-                const cardDirty = item.key === selectedTheme && dirty;
-                const currentRunning = pendingRestart
-                  ? pendingRestart.currentThemeKey === item.key
-                  : item.active;
-                const pendingApplication = pendingRestart?.pendingThemeKey === item.key;
-                return (
-                  <article
-                    className={`dream-skin-theme-card${item.key === selectedTheme ? " is-selected" : ""}${currentRunning ? " is-current" : ""}${pendingApplication ? " is-pending" : ""}`}
-                    key={item.key}
-                  >
-                    <button
-                      className="dream-skin-theme-select"
-                      onClick={() => actions.selectDreamSkinTheme(item)}
-                      type="button"
-                    >
-                      <span className="dream-skin-theme-image">
-                        <img alt={item.name} loading="lazy" src={cardPreview} />
-                        {currentRunning || pendingApplication ? (
-                          <span className="dream-skin-theme-badges">
-                            {currentRunning ? <b>{t("当前运行")}</b> : null}
-                            {pendingApplication ? <b className="is-pending">{t("待应用")}</b> : null}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="dream-skin-theme-copy">
-                        <strong title={item.name}>{item.name}</strong>
-                        <small>
-                          {item.builtin
-                            ? t("内置主题")
-                            : item.kind === "activeUnsaved"
-                              ? t("当前未保存主题")
-                              : t("用户主题")}
-                        </small>
-                      </span>
-                      {item.modified || cardDirty ? <em>{t("已修改")}</em> : null}
-                    </button>
-                    {item.kind === "stored" ? (
-                      <details className="dream-skin-theme-menu">
-                        <summary title={t("主题操作")}><MoreHorizontal className="h-4 w-4" /></summary>
-                        <div>
-                          <button onClick={() => void actions.renameDreamSkinTheme(item)} type="button">
-                            <Edit3 className="h-4 w-4" />
-                            {t("重命名")}
-                          </button>
-                          <button disabled={item.active || currentRunning} onClick={() => void actions.deleteDreamSkinTheme(item)} type="button">
-                            <Trash2 className="h-4 w-4" />
-                            {t("删除")}
-                          </button>
-                        </div>
-                      </details>
-                    ) : null}
-                  </article>
-                );
-              })}
-            </div>
-            {!library ? <p className="empty">{t("正在加载主题库…")}</p> : null}
-          </section>
-
-          <details className="dream-skin-customizer">
-            <summary>
-              <span className="dream-skin-customizer-title">
-                <Settings className="h-4 w-4" />
-                <span>
-                  <strong>{t("自定义主题")}</strong>
-                  <small>{t("图片、文字和配色等高级编辑项")}</small>
-                </span>
-              </span>
-              <em className={dirty ? "is-dirty" : ""}>{dirty ? t("有未保存修改") : t("按需展开")}</em>
-            </summary>
-            <div className="dream-skin-customizer-content">
-              <div className="dream-skin-customizer-actions">
-                <Button variant="secondary" onClick={() => void actions.createDreamSkinTheme()}>
-                  <ImagePlus className="h-4 w-4" />
-                  {t("从图片创建")}
-                </Button>
-              </div>
-
-              <div className="dream-skin-platform-note">
-                <Info className="h-4 w-4" />
-                <span>
-                  {isWindowsPlatform
-                    ? t("Windows 使用亮暗模式、图片取色和可选强调色；完整色板仅在 macOS 生效。")
-                    : t("macOS 会应用主题中的图片、文字和颜色配置。")}
-                </span>
-              </div>
-
-              <div className="dream-skin-companion-controls">
-                <div className="dream-skin-companion-heading">
-                  <div>
-                    <strong>{t("输入框旁照片")}</strong>
-                    <small>{t("为主题选择一张显示在 Codex 输入框旁的自定义照片")}</small>
-                  </div>
-                  {companionDataUrl ? (
-                    <img alt={t("输入框旁照片预览")} src={companionDataUrl} />
-                  ) : null}
-                </div>
-                <input
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="sr-only"
-                  onChange={chooseCompanion}
-                  ref={companionInputRef}
-                  type="file"
-                />
-                <Toolbar>
-                  <Button onClick={() => companionInputRef.current?.click()} type="button" variant="secondary">
-                    <Camera className="h-4 w-4" />
-                    {companionDataUrl ? t("更换照片") : t("选择照片")}
-                  </Button>
-                  <Button disabled={!companionDataUrl} onClick={clearCompanion} type="button" variant="outline">
-                    <Trash2 className="h-4 w-4" />
-                    {t("清除照片")}
-                  </Button>
-                </Toolbar>
-                {companionError ? <small className="dream-skin-companion-error">{companionError}</small> : null}
-                <div className="dream-skin-companion-fields">
-                  <label className="switch-row compact">
-                    <input
-                      checked={companionEnabled}
-                      disabled={!companionDataUrl}
-                      onChange={(event) => updateCompanion({ enabled: event.currentTarget.checked })}
-                      type="checkbox"
-                    />
-                    <span>
-                      <strong>{t("显示在输入框旁")}</strong>
-                      <small>{t("应用主题后显示在输入框的左侧或右侧")}</small>
-                    </span>
-                    <ToggleVisual />
-                  </label>
-                  <Field label={t("照片宽度") }>
-                    <Input
-                      disabled={!companionDataUrl}
-                      inputMode="numeric"
-                      max={160}
-                      min={48}
-                      type="number"
-                      value={companion?.width ?? 96}
-                      onChange={(event) => updateCompanion({ width: Math.max(48, Math.min(160, Number(event.currentTarget.value) || 96)) })}
-                    />
-                  </Field>
-                  <Field label={t("显示位置") }>
-                    <AppSelect
-                      disabled={!companionDataUrl}
-                      value={companion?.side ?? "right"}
-                      onChange={(value) => updateCompanion({ side: value })}
-                      options={[
-                        { value: "auto", label: t("自动") },
-                        { value: "left", label: t("左侧") },
-                        { value: "right", label: t("右侧") },
-                      ]}
-                    />
-                  </Field>
-                  <Field label={t("水平偏移") }>
-                    <Input
-                      disabled={!companionDataUrl}
-                      inputMode="numeric"
-                      max={48}
-                      min={-48}
-                      type="number"
-                      value={companion?.offsetX ?? 0}
-                      onChange={(event) => updateCompanion({ offsetX: Math.max(-48, Math.min(48, Number(event.currentTarget.value) || 0)) })}
-                    />
-                  </Field>
-                  <Field label={t("垂直偏移") }>
-                    <Input
-                      disabled={!companionDataUrl}
-                      inputMode="numeric"
-                      max={160}
-                      min={-160}
-                      type="number"
-                      value={companion?.offsetY ?? 4}
-                      onChange={(event) => updateCompanion({ offsetY: Math.max(-160, Math.min(160, Number(event.currentTarget.value) || 0)) })}
-                    />
-                  </Field>
-                </div>
-              </div>
-
-              <div className="dream-skin-editor-layout">
-                <div className="dream-skin-media-editor">
-                  <div
-                    className="dream-skin-preview"
-                    style={isWindowsPlatform ? undefined : { backgroundColor: themeColors.background }}
-                  >
-                    <img alt={t("Dream Skin 图片预览")} src={previewUrl} />
-                    <span style={isWindowsPlatform ? undefined : { backgroundColor: themeColors.panel, color: themeColors.text }}>
-                      <strong>{theme.name}</strong>
-                      <small style={isWindowsPlatform ? undefined : { color: themeColors.muted }}>{customImagePath ? t("自定义托管图片") : t("目标项目默认图片")}</small>
-                    </span>
-                  </div>
-                  <Field label={t("托管图片路径")}>
-                    <Input
-                      readOnly
-                      placeholder={t("使用目标项目默认图片")}
-                      value={draft?.imagePath ?? ""}
-                    />
-                  </Field>
-                  <Toolbar>
-                    <Button variant="secondary" onClick={() => void actions.chooseDreamSkinImagePath()}>
-                      <Camera className="h-4 w-4" />
-                      {t("导入图片")}
-                    </Button>
-                    <Button
-                      disabled={!customImagePath}
-                      variant="outline"
-                      onClick={() => void actions.resetDreamSkinImage()}
-                    >
-                      <RotateCcw className="h-4 w-4" />
-                      {t("恢复默认图片")}
-                    </Button>
-                  </Toolbar>
-                </div>
-
-                <div className="dream-skin-theme-fields">
-                  <div className="dream-skin-text-grid">
-                    <Field label={t("主题 ID")}><Input readOnly={draft?.builtin || savedThemeSelected} value={theme.id} onChange={(event) => updateThemeText("id", event.currentTarget.value)} /></Field>
-                    <Field label={t("主题名称")}><Input value={theme.name} onChange={(event) => updateThemeText("name", event.currentTarget.value)} /></Field>
-                    <Field label={t("品牌副标题")}><Input value={theme.brandSubtitle} onChange={(event) => updateThemeText("brandSubtitle", event.currentTarget.value)} /></Field>
-                    <Field label={t("主题标语")}><Input value={theme.tagline} onChange={(event) => updateThemeText("tagline", event.currentTarget.value)} /></Field>
-                    <Field label={t("项目前缀")}><Input value={theme.projectPrefix} onChange={(event) => updateThemeText("projectPrefix", event.currentTarget.value)} /></Field>
-                    <Field label={t("项目按钮文字")}><Input value={theme.projectLabel} onChange={(event) => updateThemeText("projectLabel", event.currentTarget.value)} /></Field>
-                    <Field label={t("状态文字")}><Input value={theme.statusText} onChange={(event) => updateThemeText("statusText", event.currentTarget.value)} /></Field>
-                    <Field label={t("引用文字")}><Input value={theme.quote} onChange={(event) => updateThemeText("quote", event.currentTarget.value)} /></Field>
-                  </div>
-                  {isWindowsPlatform ? (
-                    <div className="dream-skin-windows-theme-controls">
-                      <Field label={t("外观模式")}>
-                        <div aria-label={t("外观模式")} className="segmented dream-skin-appearance-options" role="group">
-                          {([
-                            ["auto", t("自动")],
-                            ["light", t("亮色")],
-                            ["dark", t("暗色")],
-                          ] as const).map(([value, label]) => (
-                            <button
-                              aria-pressed={themeAppearance === value}
-                              className={themeAppearance === value ? "active" : ""}
-                              key={value}
-                              onClick={() => updateTheme({ ...theme, appearance: value })}
-                              type="button"
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
-                      </Field>
-                      <div className="dream-skin-windows-accent">
-                        <DreamSkinColorField
-                          label={t("强调色")}
-                          value={windowsAccent}
-                          onChange={updateWindowsAccent}
-                        />
-                        <Button
-                          disabled={!windowsAccent.trim()}
-                          onClick={() => updateWindowsAccent("")}
-                          size="sm"
-                          variant="outline"
-                        >
-                          <RotateCcw className="h-4 w-4" />
-                          {t("跟随图片配色")}
-                        </Button>
-                      </div>
-                      <small className="dream-skin-windows-theme-note">
-                        {t("亮暗模式直接控制 Codex 外观；强调色留空时自动从主题图片提取。")}
-                      </small>
-                    </div>
-                  ) : (
-                    <div className="dream-skin-colors">
-                      {dreamSkinColorFields().map(([key, label]) => (
-                        <DreamSkinColorField
-                          key={key}
-                          label={label}
-                          value={String(themeColors[key])}
-                          onChange={(value) => updateThemeColor(key, value)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <Toolbar>
-                <Button disabled={!draft} onClick={() => void actions.saveDreamSkinTheme()}>
-                  <Save className="h-4 w-4" />
-                  {draft?.builtin || selectedItem?.kind === "activeUnsaved" ? t("保存为新主题") : t("保存主题")}
-                </Button>
-                <Button variant="outline" onClick={() => void actions.resetDreamSkinTheme()}>
-                  <RotateCcw className="h-4 w-4" />
-                  {isWindowsPlatform ? t("恢复 Codex 默认配色") : t("恢复 Dream Skin 默认主题")}
-                </Button>
-              </Toolbar>
-            </div>
-          </details>
-            </>
-          )}
-        </CardContent>
-      </Panel>
-
-      <Panel className="dream-skin-panel">
-        <CardHead title={t("诊断与验证")} detail={t("检查官方应用身份、CDP renderer、目标样式和页面布局")} />
-        <CardContent>
-          <div className="dream-skin-diagnostics-grid">
-            <DreamSkinCheckList title={t("运行诊断")} checks={runtimeChecks} emptyText={t("刷新状态后显示运行诊断。")}/>
-            <DreamSkinCheckList title={t("最近实机验证")} checks={verificationChecks} emptyText={t("运行实机验证后显示页面检查结果。")}/>
-          </div>
-          {verification ? (
-            <div className="dream-skin-verification-meta">
-              <span><small>{t("注入版本")}</small><code>{verification.version || t("未检测到")}</code></span>
-              <span><small>{t("截图路径")}</small><code>{verification.screenshotPath || t("未保存截图")}</code></span>
-            </div>
-          ) : null}
-          <Toolbar>
-            <Button variant="secondary" onClick={() => void actions.refreshDreamSkinStatus()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新诊断")}
-            </Button>
-            <Button onClick={() => void actions.verifyDreamSkin()}>
-              <ShieldCheck className="h-4 w-4" />
-              {t("实机验证")}
-            </Button>
-            <Button variant="outline" onClick={() => void actions.saveDreamSkinScreenshot()}>
-              <Camera className="h-4 w-4" />
-              {t("保存截图")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function DreamSkinColorField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <Field className="dream-skin-color-field" label={label}>
-      <span className="dream-skin-color-control">
-        <input
-          aria-label={label}
-          type="color"
-          value={dreamSkinPickerColor(value)}
-          onChange={(event) => onChange(event.currentTarget.value.toUpperCase())}
-        />
-        <Input value={value} onChange={(event) => onChange(event.currentTarget.value)} />
-      </span>
-    </Field>
-  );
-}
-
-function DreamSkinMarketCard({
-  theme,
-  actions,
-  onInstalled,
-}: {
-  theme: DreamSkinMarketTheme;
-  actions: Actions;
-  onInstalled: () => void;
-}) {
-  const status = theme.updateAvailable
-    ? t("可更新")
-    : theme.installed
-      ? theme.installedVersion
-        ? tf("已安装 {0}", [theme.installedVersion])
-        : t("已安装")
-      : t("未安装");
-  return (
-    <article className="dream-skin-market-card">
-      <div className="dream-skin-market-preview">
-        <img
-          alt={theme.name}
-          loading="lazy"
-          onError={(event) => {
-            event.currentTarget.onerror = null;
-            event.currentTarget.src = isWindowsPlatform ? dreamSkinWindowsPreviewUrl : dreamSkinMacPreviewUrl;
-          }}
-          src={theme.previewUrl}
-        />
-        <UiBadge variant={theme.updateAvailable ? "default" : theme.installed ? "secondary" : "outline"}>{status}</UiBadge>
-      </div>
-      <div className="dream-skin-market-copy">
-        <div className="dream-skin-market-title">
-          <strong title={theme.name}>{theme.name}</strong>
-          <span>v{theme.version}</span>
-        </div>
-        <small>{tf("作者：{0} · {1}", [theme.author, theme.license])}</small>
-        <p>{theme.description || t("暂无主题说明。")}</p>
-        <div className="dream-skin-market-tags">
-          {theme.tags.map((tag) => <span key={tag}>{tag}</span>)}
-        </div>
-      </div>
-      <div className="dream-skin-market-actions">
-        <Button
-          onClick={async () => {
-            if (await actions.installDreamSkinMarketTheme(theme)) onInstalled();
-          }}
-          size="sm"
-        >
-          <Download className="h-4 w-4" />
-          {theme.updateAvailable ? t("更新") : theme.installed ? t("重新安装") : t("安装")}
-        </Button>
-        <Button onClick={() => void actions.openExternalUrl(theme.sourceUrl)} size="sm" variant="outline">
-          <ExternalLink className="h-4 w-4" />
-          {t("来源")}
-        </Button>
-      </div>
-    </article>
-  );
-}
-
-function DreamSkinCommunitySection({
-  community,
-  actions,
-  onInstalled,
-}: {
-  community: DreamSkinCommunityResult | null;
-  actions: Actions;
-  onInstalled: () => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"latest" | "popular" | "name">("latest");
-  const items = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    const filtered = (community?.items ?? []).filter((item) => {
-      if (!normalized) return true;
-      return [item.name, item.authorDisplayName, item.themeId, item.license]
-        .some((value) => value.toLowerCase().includes(normalized));
-    });
-    return [...filtered].sort((left, right) => {
-      if (sort === "popular") return right.downloadCount - left.downloadCount;
-      if (sort === "name") return left.name.localeCompare(right.name, "zh-CN");
-      return right.reviewedAt.localeCompare(left.reviewedAt);
-    });
-  }, [community?.items, query, sort]);
-
-  return (
-    <section className="dream-skin-community">
-      <div className="dream-skin-library-head">
-        <div>
-          <strong>{t("DreamSkin 社区主题")}</strong>
-          <small>
-            {community?.total
-              ? tf("来自 DreamSkin.cc 的已审核主题，共 {0} 套；安装前仍会在本机再次校验。", [String(community.total)])
-              : t("从 DreamSkin.cc 加载已审核主题包。")}
-          </small>
-        </div>
-        <Toolbar>
-          <Button onClick={() => void actions.refreshDreamSkinCommunity()} variant="secondary">
-            <RefreshCw className="h-4 w-4" />
-            {t("刷新社区")}
-          </Button>
-          <Button onClick={() => void actions.openExternalUrl("https://dreamskin.cc/gallery")} variant="outline">
-            <ExternalLink className="h-4 w-4" />
-            {t("在线主题库")}
-          </Button>
-          <Button onClick={() => void actions.openExternalUrl("https://dreamskin.cc/studio")} variant="outline">
-            <Palette className="h-4 w-4" />
-            {t("在线 Studio")}
-          </Button>
-        </Toolbar>
-      </div>
-      {community?.warning ? (
-        <div className="dream-skin-market-warning">
-          <Info className="h-4 w-4" />
-          <span>{community.warning}</span>
-        </div>
-      ) : null}
-      <div className="dream-skin-community-controls">
-        <Input
-          aria-label={t("搜索社区主题")}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          placeholder={t("搜索主题名称、作者或许可证")}
-          value={query}
-        />
-        <AppSelect
-          onChange={(value) => setSort(value as typeof sort)}
-          options={[
-            { value: "latest", label: t("最新审核") },
-            { value: "popular", label: t("下载最多") },
-            { value: "name", label: t("名称排序") },
-          ]}
-          title={t("社区主题排序")}
-          value={sort}
-        />
-      </div>
-      {items.length ? (
-        <div className="dream-skin-community-grid">
-          {items.map((item) => (
-            <DreamSkinCommunityCard
-              actions={actions}
-              key={item.id}
-              onInstalled={onInstalled}
-              theme={item}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="empty">
-          {!community
-            ? t("正在加载 DreamSkin 社区…")
-            : community.status === "failed"
-              ? community.message
-              : query.trim()
-                ? t("没有匹配的社区主题。")
-                : t("DreamSkin 社区暂时没有可用主题。")}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function DreamSkinCommunityCard({
-  theme,
-  actions,
-  onInstalled,
-}: {
-  theme: DreamSkinCommunityTheme;
-  actions: Actions;
-  onInstalled: () => void;
-}) {
-  const status = theme.updateAvailable
-    ? t("可更新")
-    : theme.installed
-      ? tf("已安装 {0}", [theme.installedVersion])
-      : t("未安装");
-  const packageSize = theme.packageBytes >= 1024 * 1024
-    ? `${(theme.packageBytes / 1024 / 1024).toFixed(1)} MiB`
-    : `${Math.ceil(theme.packageBytes / 1024)} KiB`;
-  return (
-    <article className="dream-skin-community-card">
-      <div className="dream-skin-community-preview">
-        <img
-          alt={theme.name}
-          loading="lazy"
-          onError={(event) => {
-            event.currentTarget.onerror = null;
-            event.currentTarget.src = isWindowsPlatform ? dreamSkinWindowsPreviewUrl : dreamSkinMacPreviewUrl;
-          }}
-          src={theme.previewUrl}
-        />
-        <UiBadge variant={theme.updateAvailable ? "default" : theme.installed ? "secondary" : "outline"}>{status}</UiBadge>
-      </div>
-      <div className="dream-skin-community-copy">
-        <div className="dream-skin-market-title">
-          <strong title={theme.name}>{theme.name}</strong>
-          <span>v{theme.version}</span>
-        </div>
-        <small>{tf("作者：{0} · {1} · {2} 次下载", [theme.authorDisplayName, theme.license, String(theme.downloadCount)])}</small>
-        <small>{tf("主题包：{0}", [packageSize])}</small>
-      </div>
-      <div className="dream-skin-community-actions">
-        <Button
-          disabled={!theme.applyCompatible}
-          onClick={async () => {
-            if (await actions.installDreamSkinCommunityTheme(theme)) onInstalled();
-          }}
-          size="sm"
-          title={theme.applyCompatible ? t("下载、校验并安装主题包") : t("此主题仅支持在线预览或下载")}
-        >
-          <Download className="h-4 w-4" />
-          {theme.updateAvailable ? t("更新") : theme.installed ? t("重新安装") : t("安装")}
-        </Button>
-        <Button onClick={() => void actions.openExternalUrl(`https://dreamskin.cc/preview?themeVersion=${encodeURIComponent(theme.id)}`)} size="sm" variant="outline">
-          <Eye className="h-4 w-4" />
-          {t("预览")}
-        </Button>
-      </div>
-    </article>
-  );
-}
-
-function DreamSkinCheckList({ title, checks, emptyText }: { title: string; checks: DreamSkinCheck[]; emptyText: string }) {
-  return (
-    <section className="dream-skin-check-section">
-      <strong>{title}</strong>
-      <div className="dream-skin-check-list">
-        {checks.length ? checks.map((check) => (
-          <div className={`dream-skin-check is-${check.level}`} key={`${title}-${check.id}`}>
-            {dreamSkinCheckIcon(check.level)}
-            <span>
-              <strong>{check.label}</strong>
-              <small>{check.message}</small>
-            </span>
-            <b>{dreamSkinCheckLevelLabel(check.level)}</b>
-          </div>
-        )) : <p className="empty">{emptyText}</p>}
-      </div>
-    </section>
-  );
-}
-
-function dreamSkinColorFields(): Array<[keyof DreamSkinColors, string]> {
-  return [
-    ["background", t("背景色")],
-    ["panel", t("面板色")],
-    ["panelAlt", t("次级面板色")],
-    ["accent", t("强调色")],
-    ["accentAlt", t("次级强调色")],
-    ["secondary", t("辅助色")],
-    ["highlight", t("高亮色")],
-    ["text", t("文字色")],
-    ["muted", t("弱化文字色")],
-    ["line", t("边线色")],
-  ];
-}
-
-function dreamSkinPickerColor(value: string): string {
-  const color = value.trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color);
-  if (hex) {
-    const digits = hex[1];
-    return digits.length === 3
-      ? `#${digits.split("").map((part) => `${part}${part}`).join("")}`
-      : `#${digits.slice(0, 6)}`;
-  }
-  const rgb = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/i.exec(color);
-  if (!rgb) return "#808080";
-  const channel = (raw: string) => Math.max(0, Math.min(255, Math.round(Number(raw)))).toString(16).padStart(2, "0");
-  return `#${channel(rgb[1])}${channel(rgb[2])}${channel(rgb[3])}`;
-}
-
-function dreamSkinCheckIcon(level: "pass" | "warning" | "fail") {
-  if (level === "pass") return <CheckCircle2 aria-hidden="true" className="h-4 w-4" />;
-  if (level === "fail") return <ShieldAlert aria-hidden="true" className="h-4 w-4" />;
-  return <Info aria-hidden="true" className="h-4 w-4" />;
-}
-
-function dreamSkinCheckLevelLabel(level: "pass" | "warning" | "fail"): string {
-  if (level === "pass") return t("通过");
-  if (level === "fail") return t("失败");
-  return t("警告");
-}
-
-function dreamSkinStateLabel(state: "pass" | "warning" | "fail" | "not_running"): string {
-  if (state === "pass") return t("已应用并通过检查");
-  if (state === "warning") return t("需要处理");
-  if (state === "fail") return t("验证失败");
-  return t("Codex 未运行或不可连接");
-}
-
-function ZedRemoteScreen({
-  projects,
-  form,
-  onFormChange,
-  actions,
-}: {
-  projects: ZedRemoteProjectsResult | null;
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const allProjects = projects?.projects ?? [];
-  const currentProjects = allProjects.filter((project) => project.isCurrent);
-  const currentIds = new Set(currentProjects.map((project) => project.id));
-  const recentProjects = allProjects.filter((project) => !currentIds.has(project.id) && (project.source === "recent" || project.lastOpenedAtMs));
-  const recentIds = new Set(recentProjects.map((project) => project.id));
-  const discoveredProjects = allProjects.filter((project) => !currentIds.has(project.id) && !recentIds.has(project.id));
-  const copyUrl = async (project: ZedRemoteProject) => {
-    try {
-      await navigator.clipboard.writeText(project.url);
-      await actions.showMessage("Zed Remote URL", t("ssh:// URL 已复制。"), "ok");
-    } catch (error) {
-      await actions.showMessage(t("复制失败"), stringifyError(error), "failed");
-    }
-  };
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("Zed 远程项目")} detail={tf("{0} 个 Codex++ 可识别项目，默认策略：{1}", [allProjects.length, zedStrategyLabel(form.zedRemoteOpenStrategy)])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label="Current" value={String(currentProjects.length)} />
-            <Metric label="Recent" value={String(recentProjects.length)} />
-            <Metric label="Discovered" value={String(discoveredProjects.length)} />
-          </div>
-          <div className="zed-remote-settings">
-            <Field label={t("默认打开策略")}>
-              <AppSelect
-                onChange={(value) => onFormChange({ ...form, zedRemoteOpenStrategy: value })}
-                options={[
-                  { value: "addToFocusedWorkspace", label: t("加入当前工作区") },
-                  { value: "reuseWindow", label: t("复用窗口") },
-                  { value: "newWindow", label: t("新窗口") },
-                  { value: "default", label: t("Zed 默认行为") },
-                ]}
-                value={form.zedRemoteOpenStrategy}
-              />
-            </Field>
-            <label className="switch-row compact">
-              <input
-                checked={form.zedRemoteProjectRegistryEnabled}
-                onChange={(event) => onFormChange({ ...form, zedRemoteProjectRegistryEnabled: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>
-                <strong>{t("记录最近打开")}</strong>
-                <small>{t("保存到 Codex++ state，不改写 Zed settings。")}</small>
-              </span>
-              <ToggleVisual />
-            </label>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.refreshZedRemoteProjects()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新项目")}
-            </Button>
-            <Button variant="secondary" onClick={() => void actions.saveSettingsValue(form, false)}>
-              <Save className="h-4 w-4" />
-              {t("保存策略")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <ZedRemoteProjectSection title="Current" projects={currentProjects} actions={actions} onCopyUrl={copyUrl} />
-      <ZedRemoteProjectSection title="Recent" projects={recentProjects} actions={actions} onCopyUrl={copyUrl} />
-      <ZedRemoteProjectSection title="Discovered from Codex" projects={discoveredProjects} actions={actions} onCopyUrl={copyUrl} />
-    </>
-  );
-}
-
-function ZedRemoteProjectSection({
-  title,
-  projects,
-  actions,
-  onCopyUrl,
-}: {
-  title: string;
-  projects: ZedRemoteProject[];
-  actions: Actions;
-  onCopyUrl: (project: ZedRemoteProject) => Promise<void>;
-}) {
-  return (
-    <Panel>
-      <CardHead title={title} detail={tf("{0} 个项目", [projects.length])} />
-      <CardContent>
-        {projects.length ? (
-          <div className="zed-remote-project-list">
-            {projects.map((project) => (
-              <div className="zed-remote-project-row" key={project.id}>
-                <div className="zed-remote-project-main">
-                  <div>
-                    <strong>{project.label}</strong>
-                    <span>{zedRemoteHostLabel(project)}</span>
-                  </div>
-                  <code>{project.path}</code>
-                  <small>
-                    {zedRemoteSourceLabel(project.source)}
-                    {project.lastOpenedAtMs ? ` · ${formatTime(project.lastOpenedAtMs)}` : ""}
-                  </small>
-                </div>
-                <div className="zed-remote-project-actions">
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "addToFocusedWorkspace")} size="sm">
-                    <ExternalLink className="h-4 w-4" />
-                    {t("加入当前工作区")}
-                  </Button>
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "reuseWindow")} size="sm" variant="outline">
-                    {t("复用窗口")}
-                  </Button>
-                  <Button onClick={() => void actions.openZedRemoteProject(project, "newWindow")} size="sm" variant="outline">
-                    {t("新窗口")}
-                  </Button>
-                  <Button onClick={() => void onCopyUrl(project)} size="icon" title={t("复制 ssh:// URL")} variant="ghost">
-                    <Copy className="h-4 w-4" />
-                  </Button>
-                  {project.source === "recent" ? (
-                    <Button onClick={() => void actions.forgetZedRemoteProject(project)} size="icon" title={t("移除最近记录")} variant="ghost">
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="empty">{t("暂无项目。")}</div>
-        )}
-      </CardContent>
-    </Panel>
-  );
-}
-
-function UserScriptsScreen({ settings, market, actions }: { settings: SettingsResult | null; market: ScriptMarketResult | null; actions: Actions }) {
-  const inventory = settings?.user_scripts;
-  const scripts = inventory?.scripts ?? [];
-  const marketScripts = market?.market.scripts ?? [];
-  const [marketSearch, setMarketSearch] = useState("");
-  const [marketView, setMarketView] = useState<"grid" | "list">("grid");
-  const filteredMarketScripts = useMemo(() => {
-    const query = marketSearch.trim().toLocaleLowerCase();
-    if (!query) return marketScripts;
-    return marketScripts.filter((script) => {
-      const haystack = [
-        script.name,
-        script.author,
-        script.description,
-        script.version,
-        script.homepage,
-        ...script.tags,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLocaleLowerCase();
-      return haystack.includes(query);
-    });
-  }, [marketSearch, marketScripts]);
-  const installedCount = marketScripts.filter((script) => script.installed).length;
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("脚本市场")} detail={tf("{0} 个市场脚本，已安装 {1} 个，本地整体 {2}", [marketScripts.length, installedCount, inventory?.enabled === false ? t("关闭") : t("开启")])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("市场状态")} value={market?.market.message ?? t("尚未刷新")} />
-            <Metric label={t("远程脚本")} value={tf("{0} 个", [marketScripts.length])} />
-            <Metric label={t("已安装")} value={tf("{0} 个", [installedCount])} />
-            <Metric label={t("本地整体")} value={inventory?.enabled === false ? t("关闭") : t("开启")} />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.refreshScriptMarket()}>
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新市场")}
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl(SCRIPT_MARKET_REPOSITORY_URL)} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("投稿")}
-            </Button>
-            <Button onClick={() => void actions.refreshCurrent()} variant="secondary">
-              <RefreshCw className="h-4 w-4" />
-              {t("刷新本地")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead
-          title={t("市场脚本")}
-          detail={
-            market?.market.updatedAt
-              ? tf("清单更新时间：{0}，当前显示 {1} / {2}", [market.market.updatedAt, filteredMarketScripts.length, marketScripts.length])
-              : t("从 GitHub 静态清单加载")
-          }
-        />
-        <CardContent>
-          <div className="script-market-toolbar">
-            <div className="script-market-search">
-              <Search className="h-4 w-4" />
-              <Input
-                aria-label={t("搜索市场脚本")}
-                onChange={(event) => setMarketSearch(event.currentTarget.value)}
-                placeholder={t("搜索名称、作者、描述或标签")}
-                value={marketSearch}
-              />
-            </div>
-            <div className="script-market-view-toggle" role="group" aria-label={t("脚本市场排版")}>
-              <Button
-                aria-pressed={marketView === "grid"}
-                onClick={() => setMarketView("grid")}
-                size="sm"
-                variant={marketView === "grid" ? "secondary" : "ghost"}
-              >
-                <LayoutGrid className="h-4 w-4" />
-                {t("板块")}
-              </Button>
-              <Button
-                aria-pressed={marketView === "list"}
-                onClick={() => setMarketView("list")}
-                size="sm"
-                variant={marketView === "list" ? "secondary" : "ghost"}
-              >
-                <List className="h-4 w-4" />
-                {t("列表")}
-              </Button>
-            </div>
-          </div>
-          {marketScripts.length ? (
-            filteredMarketScripts.length ? (
-              <div className={marketView === "list" ? "script-market-list" : "script-market-grid"}>
-                {filteredMarketScripts.map((script) => (
-                  <MarketScriptCard key={script.id} script={script} actions={actions} view={marketView} />
-                ))}
-              </div>
-            ) : (
-              <div className="empty">{t("没有匹配的市场脚本。")}</div>
-            )
-          ) : (
-            <div className="empty">{market?.status === "failed" ? market.message : t("点击刷新市场加载远程脚本。")}</div>
-          )}
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("本地脚本")} detail={t("内置、手动和市场安装脚本；可在这里启停或删除用户脚本")} />
-        <CardContent>
-          <div className="table">
-            {scripts.length ? scripts.map((script) => <ScriptRow key={script.key} script={script} actions={actions} />) : <div className="empty">{t("未发现用户脚本。")}</div>}
-          </div>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function SessionsScreen({
-  settings,
-  form,
-  sessions,
-  providerSyncProgress,
-  providerSyncTargets,
-  selectedProviderSyncTarget,
-  onFormChange,
-  actions,
-}: {
-  settings: SettingsResult | null;
-  form: BackendSettings;
-  sessions: LocalSessionsResult | null;
-  providerSyncProgress: ProviderSyncProgress;
-  providerSyncTargets: ProviderSyncTargetsResult | null;
-  selectedProviderSyncTarget: string;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const items = sessions?.sessions ?? [];
-  const pageOffset = sessions?.offset ?? 0;
-  const pageSize = sessions?.limit ?? 50;
-  const currentPage = Math.floor(pageOffset / pageSize) + 1;
-  const hasPreviousPage = pageOffset > 0;
-  const hasNextPage = sessions?.hasMore === true;
-  const activeCount = items.filter((item) => !item.archived).length;
-  const archivedCount = items.length - activeCount;
-  const totalCount = sessions?.totalCount ?? items.length;
-  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(() => new Set());
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const selectedSessions = useMemo(() => items.filter((session) => selectedSessionIds.has(session.id)), [items, selectedSessionIds]);
-  const selectedCount = selectedSessions.length;
-  const allSelected = items.length > 0 && selectedCount === items.length;
-  const providerTargets = providerSyncTargets?.targets ?? [];
-  const selectedProviderTarget = providerTargets.find(
-    (target) => target.id === selectedProviderSyncTarget,
-  );
-  const canRepairProviderSessions = selectedProviderTarget
-    ? isProviderSyncTargetSelectable(selectedProviderTarget)
-    : false;
-
-  useEffect(() => {
-    const itemIds = new Set(items.map((session) => session.id));
-    setSelectedSessionIds((current) => {
-      const next = new Set(Array.from(current).filter((id) => itemIds.has(id)));
-      return next.size === current.size ? current : next;
-    });
-  }, [items]);
-
-  const toggleSessionSelection = (sessionId: string, checked: boolean) => {
-    setSelectedSessionIds((current) => {
-      const next = new Set(current);
-      if (checked) {
-        next.add(sessionId);
-      } else {
-        next.delete(sessionId);
-      }
-      return next;
-    });
-  };
-
-  const selectAllSessions = () => {
-    setSelectionMode(true);
-    setSelectedSessionIds(new Set(items.map((session) => session.id)));
-  };
-
-  const clearSelectedSessions = () => setSelectedSessionIds(new Set());
-
-  const deleteSelectedSessions = async () => {
-    if (!selectionMode) {
-      setSelectionMode(true);
-      return;
-    }
-    setBulkDeleting(true);
-    try {
-      await actions.deleteLocalSessions(selectedSessions);
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
-  return (
-    <>
-      <Panel className="sessions-overview-panel">
-        <CardHead title={t("会话管理")} detail={t("读取 Codex 本地 SQLite 会话库，会删除数据库记录和对应 rollout 文件")} />
-        <CardContent className="sessions-overview-content">
-          <div className="session-summary-bar">
-            <div>
-              <span>{t("会话总数")}</span>
-              <strong>{tf("{0} 个", [totalCount])}</strong>
-            </div>
-            <div>
-              <span>{t("当前页会话")}</span>
-              <strong>{tf("{0} 个", [items.length])}</strong>
-            </div>
-            <div>
-              <span>{t("当前页未归档")}</span>
-              <strong>{tf("{0} 个", [activeCount])}</strong>
-            </div>
-            <div>
-              <span>{t("当前页已归档")}</span>
-              <strong>{tf("{0} 个", [archivedCount])}</strong>
-            </div>
-            <div className="session-summary-path">
-              <span>{t("数据库")}</span>
-              <code>{sessions?.dbPath ?? "~/.codex/sqlite/*.db"}</code>
-            </div>
-          </div>
-
-          <div className="session-repair-tools">
-            <Field className="session-sync-target" label={t("同步目标")}>
-              <AppSelect
-                disabled={providerSyncProgress.active || !providerTargets.length}
-                value={selectedProviderSyncTarget}
-                onChange={(value) => actions.setProviderSyncTarget(value)}
-                options={
-                  providerTargets.length
-                    ? [
-                        ...(!selectedProviderSyncTarget
-                          ? [{ value: "", label: t("当前配置 provider"), disabled: true }]
-                          : []),
-                        ...providerTargets.map((target) => ({
-                          value: target.id,
-                          label: `${target.id}${t("（")}${providerSyncTargetLabel(target)}${t("）")}`,
-                          disabled: !isProviderSyncTargetSelectable(target),
-                          title: target.unavailableReason ?? undefined,
-                        })),
-                      ]
-                    : [{ value: "", label: t("当前配置 provider"), disabled: true }]
-                }
-              />
-            </Field>
-
-            <label className="switch-row compact session-auto-repair">
-              <input
-                checked={form.providerSyncEnabled}
-                onChange={(event) => onFormChange({ ...form, providerSyncEnabled: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>
-                <strong>{t("启动前自动修复历史会话")}</strong>
-                <small>{t("启动 Codex 前整理旧对话的归属标记。")}</small>
-              </span>
-              <ToggleVisual />
-            </label>
-
-            <div className="session-repair-actions">
-              <Button onClick={() => void actions.refreshLocalSessions()} variant="outline">
-                <RefreshCw className="h-4 w-4" />
-                {t("刷新会话")}
-              </Button>
-              <Button onClick={() => void actions.importLocalSession()} variant="outline">
-                <PackageOpen className="h-4 w-4" />
-                {t("导入文件")}
-              </Button>
-              <Button
-                disabled={providerSyncProgress.active || !canRepairProviderSessions}
-                onClick={() => void actions.syncProvidersNow()}
-                variant="outline"
-              >
-                <Wrench className="h-4 w-4" />
-                {providerSyncProgress.active ? t("正在修复…") : t("修复历史会话")}
-              </Button>
-              <Button onClick={() => void actions.saveSettings()}>
-                <Save className="h-4 w-4" />
-                {t("保存设置")}
-              </Button>
-            </div>
-            <div className="session-share-import">
-              <Input
-                aria-label={t("会话分享链接")}
-                onChange={(event) => actions.setSessionShareUrl(event.currentTarget.value)}
-                placeholder={t("粘贴 Codex++ 会话分享链接")}
-                value={actions.sessionShareUrl}
-              />
-              <Button disabled={!actions.sessionShareUrl.trim()} onClick={() => void actions.importSessionUrl()} variant="outline">
-                <Download className="h-4 w-4" />
-                {t("导入链接")}
-              </Button>
-            </div>
-          </div>
-
-          {providerSyncProgress.active || providerSyncProgress.percent > 0 ? (
-            <div className="provider-sync-progress session-repair-progress" data-active={providerSyncProgress.active}>
-              <div className="provider-sync-progress-head">
-                <strong>{providerSyncProgress.active ? t("正在修复历史会话") : t("历史会话修复进度")}</strong>
-                <span>{formatProgressPercent(providerSyncProgress.percent)}%</span>
-              </div>
-              <div
-                aria-valuemax={100}
-                aria-valuemin={0}
-                aria-valuenow={providerSyncProgress.percent}
-                className="provider-sync-progress-bar"
-                role="progressbar"
-              >
-                <div className="provider-sync-progress-fill" style={{ width: `${providerSyncProgress.percent}%` }} />
-              </div>
-              <small>{providerSyncProgress.message}</small>
-            </div>
-          ) : null}
-
-          <div className="hint-line session-delete-hint">
-            <Info className="h-4 w-4" />
-            <span>{t("删除会创建本地备份；如果 Codex App 正在使用该会话，建议先关闭对应会话窗口再操作。")}</span>
-          </div>
-        </CardContent>
-      </Panel>
-      <Panel className="sessions-list-panel">
-        <CardHead
-          title={t("本地会话")}
-          detail={sessions ? tf("第 {0} 页，每页最多 {1} 条，按更新时间倒序显示", [currentPage, pageSize]) : t("点击刷新会话读取本地数据库")}
-        />
-        <CardContent className="session-list-content">
-          {items.length ? (
-            <>
-              <div className="session-list-toolbar">
-                <span className="session-selection-summary">{t("已选择")} {selectedCount} / {items.length} {t("个会话")}</span>
-                <div className="session-selection-actions">
-                  <Button disabled={allSelected || bulkDeleting} onClick={selectAllSessions} size="sm" variant="outline">
-                    {t("全选当前列表")}
-                  </Button>
-                  <Button disabled={!selectedCount || bulkDeleting} onClick={clearSelectedSessions} size="sm" variant="outline">
-                    {t("清空选择")}
-                  </Button>
-                  <Button disabled={(selectionMode && !selectedCount) || bulkDeleting} onClick={() => void deleteSelectedSessions()} size="sm" variant="outline">
-                    {selectionMode ? <Trash2 className="h-4 w-4" /> : null}
-                    {selectionMode ? (bulkDeleting ? t("正在删除…") : t("删除已选")) : t("多选")}
-                  </Button>
-                </div>
-              </div>
-              <div className="session-list">
-                {items.map((session) => {
-                  const selected = selectedSessionIds.has(session.id);
-                  return (
-                    <div className="session-row" data-selection-mode={selectionMode} data-selected={selected} key={session.id}>
-                      {selectionMode ? (
-                        <label className="session-select" title={t("选择会话")}>
-                          <input
-                            aria-label={tf("选择会话 {0}", [session.title || session.id])}
-                            checked={selected}
-                            onChange={(event) => toggleSessionSelection(session.id, event.currentTarget.checked)}
-                            type="checkbox"
-                          />
-                        </label>
-                      ) : null}
-                      <div className="session-main">
-                        <strong>{session.title || t("未命名会话")}</strong>
-                        <span>{session.id}</span>
-                        <small>{session.cwd || t("未记录项目路径")}</small>
-                      </div>
-                      <div className="session-meta">
-                        <Badge status={session.archived ? "archived" : "ok"} />
-                        <span>{session.modelProvider || t("provider 未记录")}</span>
-                        <span>{formatTime(session.updatedAtMs ?? 0)}</span>
-                      </div>
-                      <Button className="session-delete-button" variant="outline" onClick={() => void actions.deleteLocalSession(session)}>
-                        <Trash2 className="h-4 w-4" />
-                        {t("删除")}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="session-pagination">
-                <Button
-                  aria-label={t("上一页")}
-                  disabled={!hasPreviousPage || bulkDeleting}
-                  onClick={() => void actions.refreshLocalSessions(true, Math.max(0, pageOffset - pageSize))}
-                  size="icon"
-                  title={t("上一页")}
-                  variant="outline"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </Button>
-                <span>{tf("第 {0} 页", [currentPage])}</span>
-                <Button
-                  aria-label={t("下一页")}
-                  disabled={!hasNextPage || bulkDeleting}
-                  onClick={() => void actions.refreshLocalSessions(true, pageOffset + pageSize)}
-                  size="icon"
-                  title={t("下一页")}
-                  variant="outline"
-                >
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
-              </div>
-            </>
-          ) : (
-            <div className="empty">{t("未读取到本地会话，或当前 SQLite 会话库不存在。")}</div>
-          )}
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function MaintenanceScreen({
-  overview,
-  watcher,
-  settings,
-  launchForm,
-  onLaunchFormChange,
-  removeOwnedData,
-  onRemoveOwnedDataChange,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  watcher: WatcherResult | null;
-  settings: SettingsResult | null;
-  launchForm: { appPath: string; debugPort: string; helperPort: string };
-  onLaunchFormChange: (next: { appPath: string; debugPort: string; helperPort: string }) => void;
-  removeOwnedData: boolean;
-  onRemoveOwnedDataChange: (value: boolean) => void;
-  actions: Actions;
-}) {
-  const savedCodexAppPath = settings?.settings.codexAppPath ?? "";
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("检查与修复")} detail={t("检查入口、Codex 应用和 Watcher 状态")} />
-        <CardContent>
-          <div className="status-table">
-            <StatusRow title={t("Codex 应用")} status={overview?.codex_app.status} path={overview?.codex_app.path} />
-            <StatusRow title={t("静默启动入口")} status={overview?.silent_shortcut.status} path={overview?.silent_shortcut.path} />
-            <StatusRow title={t("管理控制台入口")} status={overview?.management_shortcut.status} path={overview?.management_shortcut.path} />
-            <StatusRow title={t("Watcher 自动接管")} status={watcher?.enabled ? "ok" : "disabled"} path={watcher?.disabled_flag} />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.checkHealth()}>{t("检查")}</Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>{t("修复快捷方式")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("入口管理")} detail={t("快捷方式写入系统实际桌面位置，不使用写死桌面路径")} />
-        <CardContent>
-          <label className="check-row">
-            <input checked={removeOwnedData} onChange={(event) => onRemoveOwnedDataChange(event.currentTarget.checked)} type="checkbox" />
-            <span>{t("卸载时移除 Codex++ 托管数据")}</span>
-          </label>
-          <Toolbar>
-            <Button onClick={() => void actions.installEntrypoints()}>{t("安装入口")}</Button>
-            <Button variant="secondary" onClick={() => void actions.uninstallEntrypoints()}>{t("卸载入口")}</Button>
-            <Button variant="secondary" onClick={() => void actions.repairShortcuts()}>{t("修复入口")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("自动接管")} detail={t("Watcher 用于保持 Codex++ 接管状态")} />
-        <CardContent>
-          <Toolbar>
-            <Button variant="secondary" onClick={() => void actions.installWatcher()}>{t("安装 watcher")}</Button>
-            <Button variant="secondary" onClick={() => void actions.uninstallWatcher()}>{t("移除 watcher")}</Button>
-            <Button variant="secondary" onClick={() => void actions.enableWatcher()}>{t("启用")}</Button>
-            <Button variant="secondary" onClick={() => void actions.disableWatcher()}>{t("禁用")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("Codex 应用路径")} detail={t("免安装版或解包版只需要选择一次，之后静默启动会自动复用")} />
-        <CardContent>
-          <div className="status-table">
-            <StatusRow title={t("保存路径")} status={savedCodexAppPath ? "ok" : "not_checked"} path={savedCodexAppPath || null} />
-            <StatusRow title={t("当前识别")} status={overview?.codex_app.status} path={overview?.codex_app.path} />
-          </div>
-          <Field label={t("保存的应用路径")}>
-            <Input
-              value={settings?.settings.codexAppPath ?? ""}
-              placeholder={t("选择 Codex.exe、Codex.app、app 目录或解包目录")}
-              readOnly
-            />
-          </Field>
-          <Toolbar>
-            <Button onClick={() => void actions.chooseCodexAppPath("folder")}>{t("选择应用目录")}</Button>
-            <Button variant="secondary" onClick={() => void actions.chooseCodexAppPath("file")}>{t("选择 Codex.exe")}</Button>
-            <Button variant="secondary" onClick={() => void actions.clearCodexAppPath()}>{t("清除保存路径")}</Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("手动启动")} detail={t("应用路径留空时使用已保存路径；没有保存路径时使用自动探测")} />
-        <CardContent>
-          <Field label={t("应用路径覆盖")}>
-            <Input
-              value={launchForm.appPath}
-              onChange={(event) => onLaunchFormChange({ ...launchForm, appPath: event.currentTarget.value })}
-              placeholder={savedCodexAppPath || t("例如 C:\\Program Files\\WindowsApps\\OpenAI.Codex...\\app")}
-            />
-          </Field>
-          <div className="form-row">
-            <Field label={t("Debug 端口")}>
-              <Input
-                value={launchForm.debugPort}
-                onChange={(event) => onLaunchFormChange({ ...launchForm, debugPort: event.currentTarget.value })}
-              />
-            </Field>
-            <Field label={t("Helper 端口")}>
-              <Input
-                value={launchForm.helperPort}
-                onChange={(event) => onLaunchFormChange({ ...launchForm, helperPort: event.currentTarget.value })}
-              />
-            </Field>
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.launch()}>{t("启动 Codex++")}</Button>
-            <Button variant="secondary" onClick={() => void actions.saveManualCodexAppPath()}>
-              {t("保存为默认路径")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-    </>
-  );
-}
-
-function AboutScreen({
-  overview,
-  update,
-  updateInstallProgress,
-  logs,
-  diagnostics,
-  actions,
-}: {
-  overview: OverviewResult | null;
-  update: UpdateResult | null;
-  updateInstallProgress: TaskProgress;
-  logs: LogsResult | null;
-  diagnostics: DiagnosticsResult | null;
-  actions: Actions;
-}) {
-  return (
-    <>
-      <Panel>
-        <CardHead title={t("关于 Codex++")} detail={t("本地 Codex 增强、管理工具和安装包维护")} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("Codex++ 版本")} value={overview?.current_version ?? update?.currentVersion ?? "-"} />
-            <Metric label={t("Codex 版本")} value={overview?.codex_version ?? t("未检测到")} />
-            <Metric label={t("项目地址")} value="github.com/ziiji/CodexPlusPlus-AdFree" />
-          </div>
-          <Toolbar>
-            <Button onClick={() => void actions.openExternalUrl("https://github.com/ziiji/CodexPlusPlus-AdFree")} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("打开项目主页")}
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl("https://github.com/ziiji/CodexPlusPlus-AdFree/issues")} variant="secondary">
-              <ExternalLink className="h-4 w-4" />
-              {t("反馈问题")}
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl("https://discord.gg/y96kX7A76v")} variant="secondary">
-              <MessageCircle className="h-4 w-4" />
-              Discord
-            </Button>
-            <Button onClick={() => void actions.openExternalUrl("https://t.me/CodexPlusPlus")} variant="secondary">
-              <MessageCircle className="h-4 w-4" />
-              Telegram
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("GitHub Release 更新")} detail={tf("当前版本 {0}", [overview?.current_version ?? update?.currentVersion ?? "-"])} />
-        <CardContent>
-          <div className="metric-list">
-            <Metric label={t("状态")} value={update?.status ?? "not_checked"} />
-            <Metric label={t("最新版本")} value={update?.latestVersion ?? t("未检查")} />
-            <Metric label={t("资源")} value={update?.assetName ?? "-"} />
-            <Metric label={t("进度")} value={`${formatProgressPercent(update?.progress ?? 0)}%`} />
-          </div>
-          <Textarea className="log-view" readOnly value={update?.releaseSummary || update?.message || t("尚未检查 GitHub Release；更新会下载并启动安装包。")} />
-          <TaskProgressBox completedTitle={t("上次更新结果")} progress={updateInstallProgress} title={t("安装包更新进度")} />
-          <Toolbar>
-            <Button onClick={() => void actions.checkUpdate()}>{t("检查更新")}</Button>
-            <Button disabled={updateInstallProgress.active} variant="secondary" onClick={() => void actions.performUpdate()}>
-              {updateInstallProgress.active ? t("正在下载安装包…") : t("下载并运行安装包")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <LogsPanel logs={logs} actions={actions} />
-      <DiagnosticsPanel diagnostics={diagnostics} actions={actions} />
-    </>
-  );
-}
-
-function SettingsScreen({
-  dirty,
-  settings,
-  theme,
-  form,
-  onFormChange,
-  actions,
-}: {
-  dirty: boolean;
-  settings: SettingsResult | null;
-  theme: Theme;
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  return (
-    <div className="settings-page">
-      <Panel>
-        <CardHead title={t("基础设置")} detail={settings?.settings_path ?? ""} />
-        <CardContent className="settings-content">
-          <div className="theme-row">
-            <div>
-              <strong>{t("界面主题")}</strong>
-              <span>{t("当前为")}{theme === "dark" ? t("深色") : t("浅色")}{t("模式。")}</span>
-            </div>
-            <Button variant="secondary" onClick={actions.toggleTheme}>{t("切换主题")}</Button>
-          </div>
-          <Field className="settings-test-model-field" label={t("供应商测试模型")}>
-            <Input
-              value={form.relayTestModel}
-              onChange={(event) => onFormChange({ ...form, relayTestModel: event.currentTarget.value })}
-              placeholder={t("例如 gpt-5.4-mini")}
-            />
-          </Field>
-          <div className="settings-block stepwise-settings-block" id={SETTINGS_STEPWISE_SECTION_ID}>
-            <div className="section-title">Stepwise</div>
-            <div className="stepwise-settings-section">{t("连接")}</div>
-            <div className="form-row">
-              <Field label="Base URL">
-                <Input
-                  value={form.codexAppStepwiseBaseUrl}
-                  onChange={(event) => onFormChange({ ...form, codexAppStepwiseBaseUrl: event.currentTarget.value })}
-                  placeholder="https://api.example.com/v1"
-                />
-              </Field>
-              <Field label="Model">
-                <Input
-                  value={form.codexAppStepwiseModel}
-                  onChange={(event) => onFormChange({ ...form, codexAppStepwiseModel: event.currentTarget.value })}
-                  placeholder={t("例如 gpt-5.4-mini")}
-                />
-              </Field>
-            </div>
-            <div className="form-row">
-              <Field label={t("协议")}>
-                <AppSelect
-                  value={form.codexAppStepwiseProtocol}
-                  onChange={(value) => onFormChange({ ...form, codexAppStepwiseProtocol: value })}
-                  options={[
-                    { value: "auto", label: t("自动兼容") },
-                    { value: "chat_completions", label: "Chat Completions" },
-                    { value: "responses", label: "Responses API" },
-                    { value: "anthropic_messages", label: "Anthropic Messages" },
-                  ]}
-                />
-              </Field>
-              <Field label={t("模式")}>
-                <AppSelect
-                  value={form.codexAppStepwiseGenerationMode}
-                  onChange={(value) => onFormChange({ ...form, codexAppStepwiseGenerationMode: value })}
-                  options={[
-                    { value: "auto", label: t("自动生成") },
-                    { value: "manual", label: t("手动刷新") },
-                  ]}
-                />
-              </Field>
-            </div>
-            <Field label="API Key">
-              <Input
-                type="password"
-                value={form.codexAppStepwiseApiKey}
-                onChange={(event) => onFormChange({ ...form, codexAppStepwiseApiKey: event.currentTarget.value })}
-              />
-            </Field>
-            <details className="stepwise-advanced">
-              <summary>{t("高级参数")}</summary>
-              <div className="form-row">
-                <Field label={t("API Key 环境变量")}>
-                  <Input
-                    value={form.codexAppStepwiseApiKeyEnv}
-                    onChange={(event) => onFormChange({ ...form, codexAppStepwiseApiKeyEnv: event.currentTarget.value })}
-                  />
-                </Field>
-                <Field label={t("最多建议数")}>
-                  <Input
-                    max={6}
-                    min={0}
-                    type="number"
-                    value={form.codexAppStepwiseMaxItems}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseMaxItems: clampNumber(Number(event.currentTarget.value), 0, 6) })
-                    }
-                  />
-                </Field>
-              </div>
-              <div className="form-row">
-                <Field label={t("超时毫秒")}>
-                  <Input
-                    min={1000}
-                    type="number"
-                    value={form.codexAppStepwiseTimeoutMs}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseTimeoutMs: clampNumber(Number(event.currentTarget.value), 1000, 60000) })
-                    }
-                  />
-                </Field>
-                <Field label={t("最大输入字符")}>
-                  <Input
-                    min={1000}
-                    type="number"
-                    value={form.codexAppStepwiseMaxInputChars}
-                    onChange={(event) =>
-                      onFormChange({ ...form, codexAppStepwiseMaxInputChars: clampNumber(Number(event.currentTarget.value), 1000, 24000) })
-                    }
-                  />
-                </Field>
-              </div>
-              <Field label={t("最大输出 tokens")}>
-                <Input
-                  min={100}
-                  type="number"
-                  value={form.codexAppStepwiseMaxOutputTokens}
-                  onChange={(event) =>
-                    onFormChange({ ...form, codexAppStepwiseMaxOutputTokens: clampNumber(Number(event.currentTarget.value), 100, 4000) })
-                  }
-                />
-              </Field>
-            </details>
-            <div className="toolbar stepwise-settings-actions">
-              <Button variant="secondary" onClick={() => void actions.testStepwiseSettings(form)}>{t("测试连接")}</Button>
-            </div>
-          </div>
-          <div className="settings-block">
-            <label className="check-row">
-              <input
-                checked={form.codexAppImageOverlayEnabled}
-                onChange={(event) =>
-                  onFormChange({ ...form, codexAppImageOverlayEnabled: event.currentTarget.checked })
-                }
-                type="checkbox"
-              />
-              <span>{t("启用 Codex 图片覆盖层")}</span>
-            </label>
-            <div className="form-row">
-              <Field label={t("覆盖图片")}>
-                <Input
-                  value={form.codexAppImageOverlayPath}
-                  onChange={(event) => onFormChange({ ...form, codexAppImageOverlayPath: event.currentTarget.value })}
-                  placeholder={t("选择 png / jpg / webp / gif / bmp")}
-                />
-              </Field>
-              <Toolbar>
-                <Button variant="secondary" onClick={() => void actions.chooseImageOverlayPath()}>
-                  {t("选择图片")}
-                </Button>
-              </Toolbar>
-            </div>
-            <Field label={tf("透明度 {0}%", [form.codexAppImageOverlayOpacity])}>
-              <Input
-                min={1}
-                max={100}
-                type="range"
-                value={form.codexAppImageOverlayOpacity}
-                onChange={(event) =>
-                  onFormChange({
-                    ...form,
-                    codexAppImageOverlayOpacity: clampNumber(Number(event.currentTarget.value), 1, 100),
-                  })
-                }
-              />
-            </Field>
-            <Field label={t("背景适配方式")}>
-              <AppSelect
-                value={form.codexAppImageOverlayFitMode}
-                onChange={(value) =>
-                  onFormChange({
-                    ...form,
-                    codexAppImageOverlayFitMode: value,
-                  })
-                }
-                options={[
-                  { value: "fill", label: t("填充") },
-                  { value: "fit", label: t("适应") },
-                  { value: "stretch", label: t("拉伸") },
-                  { value: "tile", label: t("平铺") },
-                  { value: "center", label: t("居中") },
-                ]}
-              />
-            </Field>
-          </div>
-          <Toolbar>
-            <Button variant="secondary" onClick={() => void actions.resetImageOverlaySettings()}>
-              {t("重置背景")}
-            </Button>
-          </Toolbar>
-        </CardContent>
-      </Panel>
-      <Panel>
-        <CardHead title={t("Codex 启动参数")} detail={t("启动 Codex App 时追加到默认 CDP 参数后。留空则保持默认启动行为。")} />
-        <CardContent className="settings-content">
-          <Field label={t("额外参数")}>
-            <Textarea
-              className="launch-args-input"
-              placeholder="--force_high_performance_gpu"
-              spellCheck={false}
-              value={codexExtraArgsToInput(form.codexExtraArgs)}
-              onChange={(event) =>
-                onFormChange({
-                  ...form,
-                  codexExtraArgs: inputToCodexExtraArgs(event.currentTarget.value),
-                })
-              }
-            />
-          </Field>
-          <p className="field-hint">{t("每行一个参数，例如 --force_high_performance_gpu。不需要填写 open 或 --args。")}</p>
-        </CardContent>
-      </Panel>
-      {dirty ? (
-        <div className="settings-save-bar">
-          <span>{t("设置有修改时，保存后才会写入本地配置。")}</span>
-          <Button onClick={() => void actions.saveSettings()}>
-            <Save className="h-4 w-4" />
-            {t("保存设置")}
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function LogsPanel({ logs, actions }: { logs: LogsResult | null; actions: Actions }) {
-  const lines = splitLogLines(logs?.text ?? "");
-  const logDetail = logs
-    ? logs.truncated
-      ? tf("日志大小 {0}，仅显示末尾 {1} 行", [formatBytes(logs.fileSize), logs.lines])
-      : tf("日志大小 {0}", [formatBytes(logs.fileSize)])
-    : "";
-  return (
-    <Panel>
-      <CardHead title={t("最近日志")} detail={logs?.path ?? ""} />
-      <CardContent>
-        {logDetail ? <p className="field-hint">{logDetail}</p> : null}
-        <div className="log-lines">
-          {lines.length ? (
-            lines.map((line, index) => (
-              <div className="log-line" key={`${index}-${line.slice(0, 12)}`}>
-                <span>{index + 1}</span>
-                <code>{line || " "}</code>
-              </div>
-            ))
-          ) : (
-            <div className="empty">{t("暂无日志。")}</div>
-          )}
-        </div>
-        <Toolbar>
-          <Button onClick={() => void actions.refreshLogs()}>{t("刷新")}</Button>
-          <Button variant="secondary" onClick={() => void actions.clearLogs()}>
-            {t("清理日志")}
-          </Button>
-          <Button variant="secondary" onClick={() => void actions.copyLogs()}>
-            {t("复制")}
-          </Button>
-        </Toolbar>
-      </CardContent>
-    </Panel>
-  );
-}
-
-function DiagnosticsPanel({ diagnostics, actions }: { diagnostics: DiagnosticsResult | null; actions: Actions }) {
-  return (
-    <Panel>
-      <CardHead title={t("诊断报告")} detail={t("包含版本、路径、设置和平台信息")} />
-      <CardContent>
-        <Textarea className="log-view tall" readOnly value={diagnostics?.report ?? t("尚未生成诊断报告。")} />
-        <Toolbar>
-          <Button onClick={() => void actions.refreshDiagnostics()}>{t("重新生成")}</Button>
-          <Button variant="secondary" onClick={() => void actions.copyDiagnostics()}>
-            {t("复制报告")}
-          </Button>
-        </Toolbar>
-      </CardContent>
-    </Panel>
-  );
-}
-
-function RelayProfileList({
-  form,
-  onFormChange,
-  onEdit,
-  disabled = false,
-  actions,
-}: {
-  form: BackendSettings;
-  onFormChange: (value: BackendSettings) => void;
-  onEdit: (id: string) => void;
-  disabled?: boolean;
-  actions: Actions;
-}) {
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 8 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const next = reorderRelayProfiles(form, String(active.id), String(over.id));
-    if (next !== form) onFormChange(next);
-  };
-  return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-      <SortableContext items={form.relayProfiles.map((profile) => profile.id)} strategy={verticalListSortingStrategy}>
-        <div className="relay-profile-list">
-          {form.relayProfiles.map((profile, index) => (
-            <SortableRelayProfileCard
-              actions={actions}
-              form={form}
-              index={index}
-              key={profile.id}
-              onEdit={onEdit}
-              onFormChange={onFormChange}
-              disabled={disabled}
-              profile={profile}
-            />
-          ))}
-        </div>
-      </SortableContext>
-    </DndContext>
-  );
-}
-
-function SortableRelayProfileCard({
-  form,
-  profile,
-  index,
-  onFormChange,
-  onEdit,
-  disabled = false,
-  actions,
-}: {
-  form: BackendSettings;
-  profile: RelayProfile;
-  index: number;
-  onFormChange: (value: BackendSettings) => void;
-  onEdit: (id: string) => void;
-  disabled?: boolean;
-  actions: Actions;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: profile.id });
-  const active = profile.id === form.activeRelayId;
-  const style: CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-  };
-
-  return (
-    <div
-      className={`relay-profile-card ${active ? "active" : ""} ${isDragging ? "dragging" : ""}`}
-      data-relay-profile-id={profile.id}
-      key={profile.id}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") onEdit(profile.id);
-      }}
-      ref={setNodeRef}
-      style={style}
-      tabIndex={0}
-    >
-      <button
-        aria-label={t("拖动排序")}
-        className="relay-drag"
-        title={t("拖动排序")}
-        type="button"
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical className="h-4 w-4" />
-      </button>
-      <span className="relay-index" title={profile.name || t("未命名供应商")}>
-        {providerInitial(profile.name)}
-      </span>
-      <span className="relay-summary">
-        <strong>{profile.name || t("未命名供应商")}</strong>
-        <small>{relayModeLabel(profile.relayMode)} · {relayProtocolLabel(profile.protocol)} · {relayProfileConfigBrief(profile)}</small>
-        {profile.sub2apiEnabled ? (
-          <small className="relay-sub2api-rate">{relaySub2ApiMultiplierLabel(profile)}</small>
-        ) : null}
-      </span>
-      <span className="relay-card-actions">
-        <Button
-          className={`relay-use-button ${active ? "active" : ""}`}
-          disabled={disabled}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (disabled) return;
-            const previousActiveRelayId = form.activeRelayId;
-            const next = syncLegacyRelayFields({ ...form, activeRelayId: profile.id });
-            void actions.switchRelayProfile(next, previousActiveRelayId);
-          }}
-          size="sm"
-          title={disabled ? t("供应商切换不可用") : active ? t("当前正在使用") : t("设为当前")}
-          variant={active ? "secondary" : "outline"}
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          {active ? t("使用中") : t("使用")}
-        </Button>
-        <span className="relay-card-extra">
-          <Button
-            disabled={isAggregateRelayProfile(profile)}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (isAggregateRelayProfile(profile)) return;
-              void actions.testRelayProfile(profile);
-            }}
-            size="icon"
-            title={isAggregateRelayProfile(profile) ? t("聚合供应商会在真实对话中轮转成员，请测试成员供应商") : t("发送 hi 测试")}
-            variant="ghost"
-          >
-            <TestTube className="h-4 w-4" />
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.stopPropagation();
-              onEdit(profile.id);
-            }}
-            size="icon"
-            title={t("编辑")}
-            variant="ghost"
-          >
-            <Edit3 className="h-4 w-4" />
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.stopPropagation();
-              onFormChange(duplicateRelayProfile(form, profile.id));
-            }}
-            size="icon"
-            title={t("复制")}
-            variant="ghost"
-          >
-            <Copy className="h-4 w-4" />
-          </Button>
-          <Button
-            disabled={form.relayProfiles.length <= 1}
-            onClick={(event) => {
-              event.stopPropagation();
-              onFormChange(removeRelayProfile(form, profile.id));
-            }}
-            size="icon"
-            title={t("删除供应商")}
-            variant="ghost"
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
-        </span>
-      </span>
-    </div>
-  );
-}
-
-function MarketScriptCard({ script, actions, view = "grid" }: { script: ScriptMarketItem; actions: Actions; view?: "grid" | "list" }) {
-  const status = script.updateAvailable ? t("可更新") : script.installed ? tf("已安装 {0}", [script.installedVersion]) : t("未安装");
-  const isGitHubHomepage = script.homepage ? isGitHubRepositoryHomepage(script.homepage) : false;
-  const githubSupportLabel = isGitHubHomepage ? tf("在 GitHub 上支持作者：{0}", [script.name]) : undefined;
-  return (
-    <div className="script-market-card" data-view={view}>
-      <div className="script-market-title">
-        <div>
-          <strong>{script.name}</strong>
-          <span>{script.author || t("未知作者")}</span>
-        </div>
-        <UiBadge variant={script.updateAvailable ? "default" : script.installed ? "secondary" : "outline"}>{status}</UiBadge>
-      </div>
-      <p className="script-market-description">{script.description || t("暂无描述。")}</p>
-      <div className="script-market-tags">
-        <span className="script-market-tag">v{script.version}</span>
-        {script.tags.map((tag) => (
-          <span className="script-market-tag" key={tag}>{tag}</span>
-        ))}
-      </div>
-      <div className="script-market-actions">
-        <Button onClick={() => void actions.installMarketScript(script.id)} size="sm">
-          <Download className="h-4 w-4" />
-          {script.updateAvailable ? t("更新") : script.installed ? t("重新安装") : t("安装")}
-        </Button>
-        {script.homepage ? (
-          <Button
-            aria-label={githubSupportLabel}
-            onClick={() => void actions.openExternalUrl(script.homepage)}
-            size="sm"
-            title={githubSupportLabel}
-            variant="secondary"
-          >
-            {isGitHubHomepage ? (
-              <>
-                <Star className="h-4 w-4" />
-                Star
-                <ExternalLink className="h-3 w-3" />
-              </>
-            ) : (
-              <>
-                <ExternalLink className="h-4 w-4" />
-                {t("主页")}
-              </>
-            )}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function RelayProfileDetail({
-  profile,
-  relayFiles,
-  form,
-  isNew = false,
-  onBack,
-  onFormChange,
-  onSaved,
-  actions,
-}: {
-  profile: RelayProfile;
-  relayFiles: RelayFilesResult | null;
-  form: BackendSettings;
-  isNew?: boolean;
-  onBack: () => void;
-  onFormChange: (value: BackendSettings) => Promise<BackendSettings | null>;
-  onSaved?: () => void;
-  actions: Actions;
-}) {
-  const [draft, setDraft] = useState<RelayProfile>(profile);
-  const [modelWindowRows, setModelWindowRows] = useState<ModelWindowRow[]>(
-    modelWindowRowsFromProfile(profile.modelList, profile.modelWindows || "", profile.modelVlm, profile.modelAutoCompact),
-  );
-  const [doctorResult, setDoctorResult] = useState<ProviderDoctorResult | null>(null);
-  const [doctorOpen, setDoctorOpen] = useState(false);
-  const [doctorRunning, setDoctorRunning] = useState(false);
-  const [savingDraft, setSavingDraft] = useState(false);
-  const isActive = !isNew && profile.id === form.activeRelayId;
-  const profileUsesLiveFiles = relayProfileUsesLiveFiles(profile);
-  useEffect(() => {
-    const useLiveFiles = isActive && profileUsesLiveFiles && relayFiles;
-    const liveDraft = isAggregateRelayProfile(profile)
-      ? normalizeAggregateRelayProfile(profile, form)
-      : deriveRelayProfileFromFiles(
-          useLiveFiles
-            ? {
-              ...profile,
-              configContents: relayFiles.configContents,
-              authContents: relayAuthForLiveDraft(profile, relayFiles.authContents),
-            }
-            : profile,
-        );
-    const storedApiKey = useLiveFiles ? profile.apiKey.trim() : "";
-    const nextDraft = useLiveFiles && !isAggregateRelayProfile(liveDraft)
-      ? applyRelayProfilePatchToFiles(liveDraft, { apiKey: storedApiKey })
-      : liveDraft;
-    setDraft(nextDraft);
-    setModelWindowRows(modelWindowRowsFromProfile(nextDraft.modelList, nextDraft.modelWindows || "", nextDraft.modelVlm, nextDraft.modelAutoCompact));
-  }, [profile.id, profile.modelList, profile.modelWindows, profile.modelAutoCompact, profile.modelMetadata, profile.modelVlm, profileUsesLiveFiles, isActive, isNew, relayFiles?.configContents, relayFiles?.authContents]);
-  const validationSettings = relaySettingsWithDraft(form, profile.id, draft, isNew);
-  const validationError = relaySessionProviderValidation(draft)
-    ?? (isAggregateRelayProfile(draft)
-      ? aggregateRelayProfileValidation(draft)
-      : relayModelRoutesSettingsValidation(validationSettings));
-  const modelRowsError = modelWindowRowsValidationMessage(modelWindowRowsValidationError(modelWindowRows));
-  const draftWithModelRows = () => {
-    const serializedRows = serializeModelWindowRows(modelWindowRows);
-    const validSlugs = serializedRows.modelList.split("\n").map((slug) => slug.trim()).filter(Boolean);
-    return {
-      ...draft,
-      modelList: serializedRows.modelList,
-      modelWindows: serializedRows.modelWindows,
-      modelAutoCompact: serializedRows.modelAutoCompact,
-      modelMetadata: retainModelMetadataForSlugs(draft.modelMetadata, validSlugs),
-      modelVlm: serializedRows.modelVlm,
-    };
-  };
-  const currentModelState = draftWithModelRows();
-  const persistedModelState = {
-    modelList: profile.modelList || "",
-    modelWindows: profile.modelWindows || "",
-    modelAutoCompact: profile.modelAutoCompact || "",
-    modelMetadata: profile.modelMetadata || "",
-    modelVlm: profile.modelVlm || "",
-  };
-  const hasUnsavedModelChanges = JSON.stringify({
-    modelList: currentModelState.modelList,
-    modelWindows: currentModelState.modelWindows,
-    modelAutoCompact: currentModelState.modelAutoCompact,
-    modelMetadata: currentModelState.modelMetadata,
-    modelVlm: currentModelState.modelVlm,
-  }) !== JSON.stringify(persistedModelState);
-  const saveDraft = async () => {
-    if (savingDraft || validationError || modelRowsError) return;
-    setSavingDraft(true);
-    try {
-      const draftWithWindows = draftWithModelRows();
-      const normalizedDraft = isAggregateRelayProfile(draftWithWindows) ? normalizeAggregateRelayProfile(draftWithWindows, form) : deriveRelayProfileFromFiles(draftWithWindows);
-      const next = normalizeSettings(isNew
-        ? addRelayProfile(form, normalizedDraft)
-        : updateRelayProfile(form, profile.id, normalizedDraft));
-      const settingsValidationError = relaySettingsValidation(next);
-      if (settingsValidationError) return;
-      const activeLiveBaseUrl = codexBaseUrlFromConfig(
-        relayFiles?.configContents ?? profile.configContents,
-      );
-      const requiresRestart = isActive && modelRouteSaveRequiresRestart(
-        normalizeSettings(form),
-        next,
-        activeLiveBaseUrl,
-      );
-      if (requiresRestart && !window.confirm(t("首次启用单模型路由需要启动本地协议代理。保存后将立即重启 Codex，使路由安全生效。是否继续？"))) {
-        return;
-      }
-      const savedSettings = await onFormChange(next);
-      if (!savedSettings) return;
-      if (requiresRestart) {
-        const restarted = await actions.restart(true);
-        if (!restarted) return;
-        onSaved?.();
-        return;
-      }
-      const savedProfile = savedSettings.relayProfiles.find((candidate) => candidate.id === normalizedDraft.id)
-        ?? normalizedDraft;
-      if (isActive && savedSettings.relayProfilesEnabled && relayProfileUsesLiveFiles(savedProfile)) {
-        await actions.switchRelayProfile(savedSettings, savedSettings.activeRelayId);
-      }
-      onSaved?.();
-    } finally {
-      setSavingDraft(false);
-    }
-  };
-  const switchDraft = () => {
-    if (isNew || !form.relayProfilesEnabled || validationError || modelRowsError) return;
-    const draftWithWindows = draftWithModelRows();
-    const normalizedDraft = isAggregateRelayProfile(draftWithWindows) ? normalizeAggregateRelayProfile(draftWithWindows, form) : deriveRelayProfileFromFiles(draftWithWindows);
-    const previousActiveRelayId = form.activeRelayId;
-    const next = syncLegacyRelayFields({
-      ...form,
-      relayProfiles: form.relayProfiles.map((item) => (item.id === profile.id ? normalizedDraft : item)),
-      activeRelayId: profile.id,
-    });
-    void actions.switchRelayProfile(next, previousActiveRelayId);
-  };
-  const runProviderDoctor = async () => {
-    setDoctorOpen(true);
-    setDoctorRunning(true);
-    setDoctorResult(null);
-    const draftWithWindows = draftWithModelRows();
-    const result = await actions.diagnoseRelayProfile(deriveRelayProfileFromFiles(draftWithWindows));
-    setDoctorResult(result);
-    setDoctorRunning(false);
-  };
-  const aggregateProfile = isAggregateRelayProfile(draft);
-  const showDoctor = !aggregateProfile && (draft.relayMode !== "official" || draft.officialMixApiKey);
-  const detailStatus = aggregateProfile
-    ? isNew
-      ? t("选择已有供应商作为成员，保存后写入 settings payload")
-      : t("聚合配置只引用已有供应商，不复制 Key 和配置文件")
-    : relayProfileEditorStatus(draft, form, isNew);
-  return (
-    <div className="relay-detail-page" key={profile.id}>
-      <div className="relay-detail-header">
-        <div className="relay-editor-heading">
-          <Button aria-label={t("返回列表")} onClick={() => {
-            if (hasUnsavedModelChanges && !window.confirm(t("有未保存的模型修改，确定放弃吗？"))) return;
-            onBack();
-          }} size="icon" title={t("返回列表")} type="button" variant="ghost">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div className="relay-editor-heading-copy">
-            <strong>{draft.name || (aggregateProfile ? t("未命名聚合供应商") : t("未命名供应商"))}</strong>
-            <span>{hasUnsavedModelChanges ? `${detailStatus} · ${t("有未保存修改")}` : detailStatus}</span>
-          </div>
-        </div>
-        <div className="relay-editor-actions">
-          {showDoctor ? (
-            <Button disabled={doctorRunning} onClick={() => void runProviderDoctor()} type="button" variant="secondary">
-              <Stethoscope className="h-4 w-4" />
-              {doctorRunning ? t("诊断中") : t("诊断供应商")}
-            </Button>
-          ) : null}
-          {aggregateProfile ? (
-            <UiBadge variant="secondary">{t("聚合")}</UiBadge>
-          ) : isNew ? null : (
-            <Button
-              disabled={!form.relayProfilesEnabled || actions.relaySwitching}
-              onClick={switchDraft}
-              title={!form.relayProfilesEnabled ? t("供应商配置总开关已关闭") : actions.relaySwitching ? t("供应商切换中") : undefined}
-              variant={draft.id === form.activeRelayId ? "secondary" : "default"}
-            >
-              {actions.relaySwitching ? t("切换中") : draft.id === form.activeRelayId ? t("使用中") : t("设为当前")}
-            </Button>
-          )}
-          <Button
-            disabled={savingDraft || !!validationError || !!modelRowsError}
-            onClick={() => void saveDraft()}
-            title={validationError || modelRowsError || t("保存")}
-            type="button"
-          >
-            <Save className="h-4 w-4" />
-            {savingDraft ? t("保存中") : t("保存此模型")}
-          </Button>
-        </div>
-      </div>
-      <div className="relay-detail-body">
-        <RelayProfileEditor
-          profile={draft}
-          form={form}
-          isNew={isNew}
-          onProfileChange={setDraft}
-          actions={actions}
-          modelWindowRows={modelWindowRows}
-          setModelWindowRows={setModelWindowRows}
-        />
-        {isAggregateRelayProfile(draft) ? null : (
-        <RelayFileEditors
-          contextProfile={profile}
-          profile={draft}
-          form={form}
-          isActive={isActive}
-          profileId={profile.id}
-          onFormChange={onFormChange}
-          onProfileChange={setDraft}
-          actions={actions}
-        />
-        )}
-      </div>
-      {doctorOpen ? (
-        <ProviderDoctorModal
-          result={doctorResult}
-          running={doctorRunning}
-          onClose={() => {
-            if (!doctorRunning) setDoctorOpen(false);
-          }}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function ContextScreen({
-  form,
-  liveEntries,
-  relayFiles,
-  onFormChange,
-  actions,
-}: {
-  form: BackendSettings;
-  liveEntries: CodexContextEntries | null;
-  relayFiles: RelayFilesResult | null;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  return (
-    <Panel fill>
-      <CardHead title={t("Codex MCP&插件")} detail={t("独立管理 Codex 的 MCP 服务器与插件；切换任意供应商都会带上。")} />
-      <CardContent>
-        <RelayContextManager
-          form={normalizeSettings(form)}
-          liveEntries={liveEntries}
-          relayFiles={relayFiles}
-          onFormChange={onFormChange}
-          actions={actions}
-        />
-      </CardContent>
-    </Panel>
-  );
-}
-
-function RelayProfileEditor({
-  profile,
-  form,
-  isNew = false,
-  onProfileChange,
-  actions,
-  modelWindowRows,
-  setModelWindowRows,
-}: {
-  profile: RelayProfile;
-  form: BackendSettings;
-  isNew?: boolean;
-  onProfileChange: (value: RelayProfile) => void;
-  actions: Actions;
-  modelWindowRows: ModelWindowRow[];
-  setModelWindowRows: (value: ModelWindowRow[]) => void;
-}) {
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [vlmTestOpen, setVlmTestOpen] = useState(false);
-  const useCommonConfig = profile.useCommonConfig !== false;
-  const [metadataImportTarget, setMetadataImportTarget] = useState<{
-    index: number;
-    slug: string;
-    originalWindow: string;
-    originalAutoCompact: string;
-  } | null>(null);
-  const [metadataImportDocument, setMetadataImportDocument] = useState("");
-  const [metadataImportOriginalDocument, setMetadataImportOriginalDocument] = useState("");
-  const [metadataImportError, setMetadataImportError] = useState("");
-  const [metadataImportPreview, setMetadataImportPreview] = useState<ImportedModelMetadata | null>(null);
-  const modelSlugOriginsRef = useRef(modelWindowRows.map((row) => row.model.trim()));
-  useEffect(() => {
-    modelSlugOriginsRef.current = modelWindowRows.map((row) => row.model.trim());
-  }, [profile.id, profile.modelList]);
-  const importedModelMetadata = useMemo(
-    () => parseModelMetadataMap(profile.modelMetadata),
-    [profile.modelMetadata],
-  );
-  // VLM/Strip 对 Chat Completions 与 Responses 协议均可用(注入块类型已按协议适配)。
-  const vlmUnsupportedProtocol = false;
-  if (isAggregateRelayProfile(profile)) {
-    return (
-      <AggregateRelayProfileEditor
-        profile={profile}
-        form={form}
-        onProfileChange={onProfileChange}
-      />
-    );
-  }
-
-  const showApiFields = profile.relayMode !== "official" || profile.officialMixApiKey;
-  const sessionProvider = relaySessionProvider(profile);
-  const canUseOpenAiSessionProvider = profile.relayMode !== "official" || profile.officialMixApiKey;
-  const goalsFeatureState = codexGoalsFeatureState(
-    profile.configContents,
-    form.relayCommonConfigContents,
-    profile.useCommonConfig,
-  );
-  const sub2apiBaseUrl = profile.upstreamBaseUrl.trim() || profile.baseUrl.trim();
-  const canFetchSub2ApiRate = profile.sub2apiEnabled && Boolean(sub2apiBaseUrl && profile.apiKey.trim());
-  const updateDraft = (patch: Partial<RelayProfile>) => {
-    onProfileChange(applyRelayProfilePatchToFiles(profile, patch, { allowGenerateFiles: isNew }));
-  };
-  const modelRoutes = normalizeRelayModelRoutes(profile.modelRoutes);
-  const modelRouteTargets = form.relayProfiles.filter(
-    (candidate) => candidate.id !== profile.id && !isAggregateRelayProfile(candidate) && candidate.protocol === "responses",
-  );
-  const updateModelRoute = (index: number, patch: Partial<RelayModelRoute>) => {
-    updateDraft({
-      modelRoutes: modelRoutes.map((route, routeIndex) => (routeIndex === index ? { ...route, ...patch } : route)),
-    });
-  };
-  const commitModelMetadata = (modelMetadata: string) => {
-    updateDraft({ modelMetadata });
-  };
-  const updateModelWindowRow = (index: number, patch: Partial<ModelWindowRow>) => {
-    setModelWindowRows(
-      modelWindowRows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
-    );
-  };
-  const resolvePendingModelSlugRenames = (
-    rows: ModelWindowRow[],
-    origins: string[],
-    modelMetadata: string,
-  ) => {
-    const slugs = rows.map((row) => row.model.trim()).filter(Boolean);
-    if (new Set(slugs).size !== slugs.length) return { modelMetadata, origins };
-    const nextOrigins = rows.map((row, index) => row.model.trim() || origins[index] || "");
-    return {
-      modelMetadata: remapModelMetadataSlugs(
-        modelMetadata,
-        rows.map((row, index) => ({
-          previousSlug: origins[index] || "",
-          nextSlug: row.model,
-        })),
-      ),
-      origins: nextOrigins,
-    };
-  };
-  const commitModelSlug = (index: number) => {
-    const nextSlug = modelWindowRows[index]?.model.trim() ?? "";
-    if (!nextSlug) return;
-    const resolved = resolvePendingModelSlugRenames(
-      modelWindowRows,
-      modelSlugOriginsRef.current,
-      profile.modelMetadata,
-    );
-    modelSlugOriginsRef.current = resolved.origins;
-    if (resolved.modelMetadata !== profile.modelMetadata) commitModelMetadata(resolved.modelMetadata);
-  };
-  const closeModelMetadataImport = () => {
-    setMetadataImportTarget(null);
-    setMetadataImportDocument("");
-    setMetadataImportOriginalDocument("");
-    setMetadataImportError("");
-    setMetadataImportPreview(null);
-  };
-  const cancelModelMetadataImport = () => {
-    if (metadataImportTarget) {
-      updateModelWindowRow(metadataImportTarget.index, {
-        window: metadataImportTarget.originalWindow,
-        autoCompact: metadataImportTarget.originalAutoCompact,
-      });
-    }
-    closeModelMetadataImport();
-  };
-  const beginModelMetadataImport = (index: number, slug: string) => {
-    const existingMetadata = importedModelMetadata[slug];
-    const existingDocument = existingMetadata
-      ? serializeModelMetadataDocument(
-          slug,
-          existingMetadata,
-          modelWindowRows[index]?.window ?? "",
-          modelWindowRows[index]?.autoCompact ?? "",
-        )
-      : "";
-    const existingPreview = existingDocument ? parseModelMetadataDocument(existingDocument, slug) : null;
-    setMetadataImportTarget({
-      index,
-      slug,
-      originalWindow: modelWindowRows[index]?.window ?? "",
-      originalAutoCompact: modelWindowRows[index]?.autoCompact ?? "",
-    });
-    setMetadataImportDocument(existingDocument);
-    setMetadataImportOriginalDocument(existingDocument);
-    setMetadataImportError("");
-    setMetadataImportPreview(existingPreview?.ok ? existingPreview.value : null);
-  };
-  const applyModelMetadataImport = () => {
-    if (!metadataImportTarget || !metadataImportPreview) return;
-    commitModelMetadata(replaceModelMetadataForSlug(
-      profile.modelMetadata,
-      metadataImportPreview.slug,
-      metadataImportPreview.metadata,
-    ));
-    updateModelWindowRow(metadataImportTarget.index, {
-      window: metadataImportPreview.contextWindow ?? metadataImportTarget.originalWindow,
-      // 空值表示明确清除该模型的自动压缩覆盖，不应恢复导入前的旧值。
-      // 模型行只展示整数百分比；预览阶段的高精度值不直接写回输入框。
-      autoCompact: metadataImportPreview.autoCompactPercent ?? DEFAULT_AUTO_COMPACT_PERCENT,
-    });
-    closeModelMetadataImport();
-  };
-  const clearImportedModelMetadata = () => {
-    if (!metadataImportTarget) return;
-    commitModelMetadata(clearModelMetadataForSlug(profile.modelMetadata, metadataImportTarget.slug));
-    closeModelMetadataImport();
-  };
-  const removeModelWindowRow = (index: number) => {
-    const removedSlug = modelWindowRows[index]?.model.trim() || modelSlugOriginsRef.current[index] || "";
-    const nextRows = modelWindowRows.filter((_, rowIndex) => rowIndex !== index);
-    const nextOrigins = modelSlugOriginsRef.current.filter((_, rowIndex) => rowIndex !== index);
-    const resolved = resolvePendingModelSlugRenames(nextRows, nextOrigins, profile.modelMetadata);
-    modelSlugOriginsRef.current = resolved.origins;
-    setModelWindowRows(nextRows.length ? nextRows : [{ model: "", window: "", autoCompact: "", imageHandling: "" }]);
-    const slugStillPresent = nextRows.some((row) => row.model.trim() === removedSlug)
-      || resolved.origins.includes(removedSlug);
-    const nextMetadata = removedSlug && !slugStillPresent
-      ? clearModelMetadataForSlug(resolved.modelMetadata, removedSlug)
-      : resolved.modelMetadata;
-    if (nextMetadata !== profile.modelMetadata) commitModelMetadata(nextMetadata);
-    if (metadataImportTarget?.index === index) {
-      closeModelMetadataImport();
-    } else if (metadataImportTarget && metadataImportTarget.index > index) {
-      setMetadataImportTarget({ ...metadataImportTarget, index: metadataImportTarget.index - 1 });
-    }
-  };
-  const addModelWindowRows = (rows: ModelWindowRow[]) => {
-    const merged = mergeModelWindowRows(modelWindowRows, rows);
-    modelSlugOriginsRef.current = merged.map((row) => {
-      const currentIndex = modelWindowRows.findIndex((current) => current.model.trim() === row.model.trim());
-      return currentIndex >= 0 ? modelSlugOriginsRef.current[currentIndex] || row.model.trim() : row.model.trim();
-    });
-    setModelWindowRows(merged);
-  };
-  const appendEmptyModelRow = () => {
-    modelSlugOriginsRef.current = [...modelSlugOriginsRef.current, ""];
-    setModelWindowRows([...modelWindowRows, { model: "", window: "", autoCompact: "", imageHandling: "" }]);
-  };
-  const modelRowsError = modelWindowRowsValidationMessage(modelWindowRowsValidationError(modelWindowRows));
-  const fetchSub2ApiRate = async () => {
-    const result = await actions.fetchSub2ApiBilling(deriveRelayProfileFromFiles(profile));
-    if (!result) return;
-    updateDraft({
-      sub2apiEnabled: true,
-      sub2apiMultiplier: formatMultiplierValue(result.effectiveRateMultiplier),
-    });
-  };
-  return (
-    <div className="relay-profile-editor">
-      {isNew ? (
-        <ProviderPresetSelector
-          onSelect={(patch: PresetPatch) => {
-            updateDraft(patch as unknown as Partial<RelayProfile>);
-          }}
-        />
-      ) : null}
-      <div className="relay-fields">
-        <Field className="relay-field-name" label={t("名称")}>
-          <Input
-            value={profile.name}
-            onChange={(event) => updateDraft({ name: event.currentTarget.value })}
-          />
-        </Field>
-        <Field className="relay-field-mode" label={t("接入模式")}>
-          <AppSelect
-            value={profile.relayMode}
-            onChange={(relayMode) => {
-              updateDraft(relayMode === "official" ? { relayMode, officialMixApiKey: false } : { relayMode });
-            }}
-            options={[
-              { value: "official", label: t("官方登录") },
-              { value: "pureApi", label: t("纯 API") },
-            ]}
-          />
-        </Field>
-        <Field className="relay-field-config-model" label={t("配置模型")}>
-          <Input
-            value={profile.model}
-            onChange={(event) => updateDraft({ model: event.currentTarget.value })}
-            placeholder={t("例如 deepseek-v4-pro")}
-          />
-          <p className="field-hint">
-            {t("默认启动 Codex 时使用的模型名，请勿带后缀；上下文窗口请在下方「模型列表」中按模型单独配置。")}
-          </p>
-        </Field>
-        <Field className="relay-field-goals" label={t("Codex 目标")}>
-          <label className="inline-check">
-            <input
-              checked={goalsFeatureState.enabled}
-              onChange={(event) =>
-                updateDraft({
-                  configContents: setCodexGoalsFeatureInConfig(profile.configContents, event.currentTarget.checked),
-                })
-              }
-              type="checkbox"
-            />
-            <span>{t("启用目标功能")}</span>
-          </label>
-          {goalsFeatureState.inherited ? (
-            <p className="field-hint">{t("当前继承公共配置；修改后将为该供应商保存独立设置。")}</p>
-          ) : null}
-        </Field>
-        {profile.relayMode === "official" ? (
-          <Field className="relay-field-official-usage-alert" label={t("官方登录")}>
-            <label className="inline-check">
-              <input
-                checked={profile.hideOfficialUsageAlert}
-                onChange={(event) => updateDraft({ hideOfficialUsageAlert: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>{t("关闭官方低额度提示")}</span>
-            </label>
-            <p className="field-hint">
-              {t("关闭后仍可从 Codex 左下角账户菜单查看官方剩余额度。")}
-            </p>
-          </Field>
-        ) : null}
-        <div className="relay-advanced-toggle">
-          <Button
-            aria-expanded={showAdvanced}
-            onClick={() => setShowAdvanced((current) => !current)}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            <Settings className="h-4 w-4" />
-            {t("更多选项")}
-          </Button>
-        </div>
-        {showAdvanced ? (
-          <div className="relay-advanced-fields">
-            <Field className="relay-field-test-model" label={t("测试模型")}>
-              <Input
-                value={profile.testModel}
-                onChange={(event) => updateDraft({ testModel: event.currentTarget.value })}
-                placeholder={tf("留空使用默认：{0}", [form.relayTestModel || defaultSettings.relayTestModel])}
-              />
-            </Field>
-            <Field className="relay-field-context-window" label={t("上下文大小")}>
-              <Input
-                inputMode="numeric"
-                value={profile.contextWindow}
-                onChange={(event) => updateDraft({ contextWindow: event.currentTarget.value.replace(/[^\d]/g, "") })}
-                placeholder={t("留空不改写，例如 200000")}
-              />
-            </Field>
-            <Field className="relay-field-auto-compact" label={t("压缩上下文大小")}>
-              <Input
-                inputMode="numeric"
-                value={profile.autoCompactLimit}
-                onChange={(event) => updateDraft({ autoCompactLimit: event.currentTarget.value.replace(/[^\d]/g, "") })}
-                placeholder={t("留空不改写，例如 160000")}
-              />
-            </Field>
-          </div>
-        ) : null}
-        {profile.relayMode === "official" ? (
-          <Field className="relay-field-official-key" label="API Key">
-            <label className="inline-check">
-              <input
-                checked={profile.officialMixApiKey}
-                onChange={(event) => updateDraft({ officialMixApiKey: event.currentTarget.checked })}
-                type="checkbox"
-              />
-              <span>{t("混入 API KEY")}</span>
-            </label>
-          </Field>
-        ) : null}
-        {showApiFields ? (
-          <div className="relay-api-fields">
-            <Field className="relay-field-base-url" label="Base URL">
-              <Input
-                value={profile.baseUrl}
-                onChange={(event) => updateDraft({ baseUrl: event.currentTarget.value })}
-                placeholder={t("填写中转服务 Base URL")}
-              />
-            </Field>
-            <Field className="relay-field-key" label="Key">
-              <Input
-                type="password"
-                value={profile.apiKey}
-                onChange={(event) => updateDraft({ apiKey: event.currentTarget.value })}
-                placeholder={t("输入中转服务的 API Key")}
-              />
-            </Field>
-            <Field className="relay-field-protocol" label={t("上游协议")}>
-              <div className="protocol-options">
-                <button
-                  className={`protocol-option ${profile.protocol === "responses" ? "active" : ""}`}
-                  onClick={() => updateDraft({ protocol: "responses" })}
-                  type="button"
-                >
-                  Responses API
-                </button>
-                <button
-                  className={`protocol-option ${profile.protocol === "chatCompletions" ? "active" : ""}`}
-                  onClick={() => updateDraft({ protocol: "chatCompletions" })}
-                  type="button"
-                >
-                  Chat Completions
-                </button>
-              </div>
-            </Field>
-            <Field className="relay-field-session-provider" label={t("Codex 会话身份")}>
-              <AppSelect
-                value={sessionProvider}
-                onChange={(value) => updateDraft({ sessionProvider: value })}
-                options={[
-                  { value: "custom", label: t("Custom（默认）") },
-                  {
-                    value: "openai",
-                    label: t("OpenAI（兼容 ChatGPT Remote）"),
-                    disabled: !canUseOpenAiSessionProvider || profile.protocol !== "responses",
-                  },
-                ]}
-              />
-              <p className="field-hint">
-                {profile.protocol !== "responses"
-                  ? t("OpenAI 会话身份需要 Responses API；Chat Completions 不支持远程压缩。")
-                  : canUseOpenAiSessionProvider
-                    ? t("选择 OpenAI 后，Codex Remote 会把当前会话识别为 ChatGPT 会话；中转仍使用 custom 表。")
-                    : t("官方登录未混入 API 时不写入会话 provider")}
-              </p>
-            </Field>
-            <Field className="relay-field-sub2api" label="Sub2API">
-              <div className="sub2api-field">
-                <label className="inline-check">
-                  <input
-                    checked={profile.sub2apiEnabled}
-                    onChange={(event) => {
-                      const checked = event.currentTarget.checked;
-                      updateDraft({
-                        sub2apiEnabled: checked,
-                        sub2apiMultiplier: checked ? profile.sub2apiMultiplier || "" : "",
-                      });
-                      if (checked && sub2apiBaseUrl && profile.apiKey.trim()) {
-                        void fetchSub2ApiRate();
-                      }
-                    }}
-                    type="checkbox"
-                  />
-                  <span>{t("尝试从sub2api获取倍率显示")}</span>
-                </label>
-                <Button
-                  disabled={!canFetchSub2ApiRate}
-                  onClick={() => void fetchSub2ApiRate()}
-                  size="sm"
-                  type="button"
-                  variant="secondary"
-                >
-                  <Download className="h-4 w-4" />
-                  {t("获取倍率")}
-                </Button>
-              </div>
-              <p className="field-hint">
-                {profile.sub2apiEnabled
-                  ? profile.sub2apiMultiplier.trim()
-                    ? tf("当前缓存倍率：{0}x", [profile.sub2apiMultiplier.trim()])
-                    : t("保存前可先尝试从 /v1/sub2api/billing 获取上游倍率。")
-                  : t("非 Sub2API 供应商不会请求或显示倍率。")}
-              </p>
-            </Field>
-          </div>
-        ) : null}
-        {showApiFields ? (
-          <section className="relay-config-section relay-field-model-list">
-            <div className="relay-config-section-head">
-              <div>
-                <strong>{t("模型列表")}</strong>
-                <span>
-                  {t("每行一个模型；上下文窗口可填")} <code>1M</code>{t("、")}<code>200K</code> {t("或")} <code>1000000</code>{t("，留空表示使用 Codex 默认长度。")}
-                </span>
-              </div>
-              <div className="relay-model-list-tools">
-                <Button
-                  onClick={appendEmptyModelRow}
-                  size="sm"
-                  type="button"
-                  variant="secondary"
-                >
-                  <Plus className="h-4 w-4" />
-                  {t("添加模型")}
-                </Button>
-                <Button
-                  onClick={async () => {
-                    const serializedRows = serializeModelWindowRows(modelWindowRows);
-                    const models = await actions.fetchRelayProfileModels({
-                      ...profile,
-                      modelList: serializedRows.modelList,
-                      modelWindows: serializedRows.modelWindows,
-                      modelAutoCompact: serializedRows.modelAutoCompact,
-                    });
-                    if (models?.length) {
-                      addModelWindowRows(models.map((model) => ({ model, window: "", autoCompact: "", imageHandling: "" })));
-                    }
-                  }}
-                  size="sm"
-                  type="button"
-                  variant="secondary"
-                >
-                  <Download className="h-4 w-4" />
-                  {t("从上游获取")}
-                </Button>
-                <Button
-                  disabled={!modelWindowRows.some((row) => row.model.trim())}
-                  onClick={() => setModelWindowRows([{ model: "", window: "", autoCompact: "", imageHandling: "send-as-is" }])}
-                  size="sm"
-                  title={t("清空模型")}
-                  type="button"
-                  variant="outline"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  {t("清空模型")}
-                </Button>
-              </div>
-            </div>
-            <div className="relay-model-row-editor">
-              <div className="relay-model-row relay-model-row-head">
-                <span>{t("模型名称")}</span>
-                <span>{t("上下文窗口")}</span>
-                <span>{t("自动压缩")}</span>
-                <span>{t("图片处理方式")}</span>
-                <span>{t("模型配置")}</span>
-                <span aria-hidden="true" />
-              </div>
-              {modelWindowRows.map((row, index) => {
-                const slug = row.model.trim();
-                const importing = metadataImportTarget?.index === index && metadataImportTarget.slug === slug;
-                const imported = Boolean(importedModelMetadata[slug]);
-                return (
-                  <div className="relay-model-entry" key={index}>
-                    <div className="relay-model-row">
-                      <Input
-                        value={row.model}
-                        onChange={(event) => updateModelWindowRow(index, { model: event.currentTarget.value })}
-                        onBlur={() => commitModelSlug(index)}
-                        placeholder="deepseek/deepseek-v4-flash"
-                      />
-                      <Input
-                        value={row.window}
-                        onChange={(event) => {
-                          const window = event.currentTarget.value;
-                          updateModelWindowRow(index, { window });
-                          // 导入面板尚未粘贴 JSON 时，只编辑模型行；不要把空文档同步失败显示成错误。
-                          if (!importing || !metadataImportDocument.trim() || !metadataImportPreview) return;
-                          const synchronized = synchronizeModelMetadataDocumentLimitsPreview(
-                            metadataImportDocument,
-                            slug,
-                            window,
-                            metadataImportPreview?.autoCompactCalculationPercent
-                              ?? metadataImportPreview?.autoCompactPercent
-                              ?? row.autoCompact,
-                          );
-                          if (!synchronized) {
-                            setMetadataImportPreview(null);
-                            setMetadataImportError(t("上下文窗口与自动压缩值无效，无法同步模型配置。"));
-                            return;
-                          }
-                          setMetadataImportDocument(synchronized.document);
-                          setMetadataImportPreview(synchronized.preview);
-                          setMetadataImportError("");
-                        }}
-                        placeholder="1M"
-                      />
-                      <Input
-                        value={row.autoCompact}
-                        onChange={(event) => {
-                          const autoCompact = normalizeAutoCompactEditing(
-                            event.currentTarget.value,
-                            row.autoCompact,
-                          );
-                          updateModelWindowRow(index, { autoCompact });
-                          // 导入面板尚未粘贴 JSON 时，只编辑模型行；不要把空文档同步失败显示成错误。
-                          if (!importing || !metadataImportDocument.trim() || !metadataImportPreview) return;
-                          const synchronized = synchronizeModelMetadataDocumentLimitsPreview(
-                            metadataImportDocument,
-                            slug,
-                            row.window,
-                            autoCompact,
-                          );
-                          if (!synchronized) {
-                            setMetadataImportPreview(null);
-                            setMetadataImportError(t("上下文窗口与自动压缩值无效，无法同步模型配置。"));
-                            return;
-                          }
-                          setMetadataImportDocument(synchronized.document);
-                          setMetadataImportPreview(synchronized.preview);
-                          setMetadataImportError("");
-                        }}
-                        onBlur={(event) => {
-                          const normalized = normalizeAutoCompactPercent(event.currentTarget.value);
-                          const effective = normalized || DEFAULT_AUTO_COMPACT_PERCENT;
-                          if (effective !== row.autoCompact) updateModelWindowRow(index, { autoCompact: effective });
-                        }}
-                        placeholder="90%"
-                      />
-                      <AppSelect
-                        className="text-xs"
-                        value={row.imageHandling}
-                        disabled={vlmUnsupportedProtocol}
-                        onChange={(value) => updateModelWindowRow(index, { imageHandling: value })}
-                        options={[
-                          { value: "", label: t("纯文本模型请配置此项"), disabled: true },
-                          { value: "send-as-is", label: t("原样发送图片"), title: t("多模态模型直接接收图片,不经过任何处理") },
-                          { value: "strip", label: t("移除图片"), title: t("删掉图片只发文字,避免纯文本模型报错(模型看不到图)") },
-                          { value: "vlm", label: t("视觉辅助分析"), title: t("图片先由视觉辅助模型(Qwen)转成文字描述,纯文本模型也能\"看图\"") },
-                        ]}
-                        title={vlmUnsupportedProtocol ? t("VLM 仅支持 Chat Completions 协议和聚合模式") : t("多模态模型（支持图片输入的模型）请保持 send-as-is。")}
-                      />
-                      <Button
-                        className="relay-model-import-button"
-                        aria-expanded={importing}
-                        disabled={!slug}
-                        onClick={() => (importing ? cancelModelMetadataImport() : beginModelMetadataImport(index, slug))}
-                        size="icon"
-                        title={imported ? t("查看或重新导入 models.json") : t("导入 models.json")}
-                        type="button"
-                        variant={importing || imported ? "secondary" : "ghost"}
-                      >
-                        <FileCode2 className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        aria-label={t("删除模型")}
-                        onClick={() => removeModelWindowRow(index)}
-                        size="icon"
-                        title={t("删除模型")}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                    {importing ? (
-                      <section className="relay-model-import-workbench">
-                        <Textarea
-                          autoFocus
-                          value={metadataImportDocument}
-                          onChange={(event) => {
-                            const document = event.currentTarget.value;
-                            setMetadataImportDocument(document);
-                            setMetadataImportError("");
-                            const parsed = parseModelMetadataDocument(document, slug);
-                            if (!parsed.ok) {
-                              setMetadataImportPreview(null);
-                              setMetadataImportError(t(parsed.error));
-                              return;
-                            }
-                            setMetadataImportPreview(parsed.value);
-                          }}
-                          placeholder={t("需要补充供应商模型信息时填写；不填则使用 Codex++ 默认配置（自动压缩 90%、图片原样发送）。从供应商的 models.json 或 model.json 复制，支持多个模型。")}
-                          rows={7}
-                        />
-                        {metadataImportError ? <div className="relay-model-metadata-import-error" role="alert">{metadataImportError}</div> : null}
-                        {metadataImportPreview?.ignoredFields.length ? (
-                          <div className="relay-model-metadata-import-warning" role="status">
-                            {tf("以下字段由 Codex++ 计算或维护，导入不会覆盖：{0}", [metadataImportPreview.ignoredFields.join(", ")])}
-                          </div>
-                        ) : null}
-                        <div className="relay-model-metadata-import-actions">
-                          <div className="relay-model-import-copy">
-                            <strong>{slug}</strong>
-                          </div>
-                          <div className="relay-model-metadata-import-flow">
-                            <Button onClick={cancelModelMetadataImport} size="sm" type="button" variant="ghost">{t("取消")}</Button>
-                            {imported ? (
-                              <Button
-                                className="relay-model-metadata-reset"
-                                onClick={clearImportedModelMetadata}
-                                size="sm"
-                                title={t("清除已导入的模型字段，保留上下文窗口")}
-                                type="button"
-                                variant="ghost"
-                              >
-                                <RotateCcw className="h-4 w-4" />
-                                {t("清除导入配置")}
-                              </Button>
-                            ) : null}
-                            <Button disabled={!metadataImportPreview} onClick={applyModelMetadataImport} size="sm" type="button">
-                              {t(
-                                metadataImportDocument.trim() === metadataImportOriginalDocument.trim()
-                                  ? "保存此模型"
-                                  : "更新此模型配置",
-                              )}
-                            </Button>
-                          </div>
-                        </div>
-                      </section>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            {modelRowsError ? <div className="relay-model-metadata-import-error" role="alert">{modelRowsError}</div> : null}
-            <p className="field-hint">
-              {t("自动压缩留空时沿用 Codex 默认行为；填写百分比后会按该模型的上下文窗口重新计算阈值。")}
-            </p>
-          </section>
-        ) : null}
-        {showApiFields ? (
-          <section className="relay-config-section relay-field-model-routes">
-            <div className="relay-config-section-head">
-              <div>
-                <strong>{t("单模型路由")}</strong>
-                <span>{t("仅在当前供应商启用时生效；精确匹配模型名并使用目标供应商的 URL 与 Key。目标必须是 Responses API，且需要从 Codex++ 启动。")}</span>
-              </div>
-              <div className="relay-model-list-tools">
-                <Button
-                  disabled={modelRouteTargets.length === 0}
-                  onClick={() => updateDraft({ modelRoutes: [...modelRoutes, { model: "", targetRelayId: "", targetModel: "" }] })}
-                  size="sm"
-                  title={modelRouteTargets.length === 0 ? t("请先创建一个 Responses API 目标供应商") : t("添加模型路由")}
-                  type="button"
-                  variant="secondary"
-                >
-                  <Plus className="h-4 w-4" />
-                  {t("添加模型路由")}
-                </Button>
-              </div>
-            </div>
-            <div className="relay-model-route-editor">
-              {modelRoutes.length ? (
-                <div className="relay-model-route-row relay-model-route-head">
-                  <span>{t("匹配模型")}</span>
-                  <span>{t("目标供应商")}</span>
-                  <span>{t("目标模型（可选）")}</span>
-                </div>
-              ) : null}
-              {modelRoutes.map((route, index) => (
-                <div className="relay-model-route-row" key={`model-route-${index}`}>
-                  <Input
-                    value={route.model}
-                    onChange={(event) => updateModelRoute(index, { model: event.currentTarget.value })}
-                    placeholder={t("例：gpt-5.6-luna")}
-                  />
-                  <AppSelect
-                    value={route.targetRelayId}
-                    onChange={(targetRelayId) => updateModelRoute(index, { targetRelayId })}
-                    options={[
-                      { value: "", label: t("选择 Responses 供应商"), disabled: true },
-                      ...modelRouteTargets.map((candidate) => ({ value: candidate.id, label: candidate.name || candidate.id })),
-                    ]}
-                  />
-                  <Input
-                    value={route.targetModel}
-                    onChange={(event) => updateModelRoute(index, { targetModel: event.currentTarget.value })}
-                    placeholder={t("留空保持原模型名")}
-                  />
-                  <Button
-                    aria-label={t("删除模型路由")}
-                    onClick={() => updateDraft({ modelRoutes: modelRoutes.filter((_, routeIndex) => routeIndex !== index) })}
-                    size="icon"
-                    title={t("删除模型路由")}
-                    type="button"
-                    variant="ghost"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
-        {showApiFields && modelWindowRows.some((row) => row.imageHandling === "vlm") ? (
-          <div className="relay-vlm-section">
-            <div className="relay-vlm-section-header">{t("Vision Analysis Provider")}</div>
-            <Field className="relay-field-vlm-api-key" label={t("VLM API Key")}>
-              <Input
-                type="password"
-                value={profile.vlmApiKey}
-                onChange={(event) => updateDraft({ vlmApiKey: event.currentTarget.value })}
-                placeholder="sk-..."
-              />
-            </Field>
-            <Field className="relay-field-vlm-model" label={t("VLM Model")}>
-              <Input
-                value={profile.vlmModel}
-                onChange={(event) => updateDraft({ vlmModel: event.currentTarget.value })}
-                placeholder="qwen-vl-plus"
-              />
-            </Field>
-            <Field className="relay-field-vlm-base-url" label={t("VLM Base URL")}>
-              <Input
-                value={profile.vlmBaseUrl}
-                onChange={(event) => updateDraft({ vlmBaseUrl: event.currentTarget.value })}
-                placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
-              />
-            </Field>
-            <p className="field-hint">
-              {t("若开启 VLM analysis，请确认 VLM 配置项完整且服务可用。")}
-              <br />
-              {t("仅在 Chat Completion 和聚合模式生效。")}
-            </p>
-            {modelWindowRows.some((row) => row.imageHandling === "vlm") && (!profile.vlmApiKey || !profile.vlmModel || !profile.vlmBaseUrl) ? (
-              <p className="field-hint warn">{t("VLM 配置不完整：API Key、Model 和 Base URL 为必填项，否则 VLM 不会生效。")}</p>
-            ) : null}
-            <div className="vlm-test-entry">
-              <Button
-                onClick={() => setVlmTestOpen((v) => !v)}
-                size="sm"
-                type="button"
-                variant="secondary"
-              >
-                {vlmTestOpen ? t("收起测试面板") : t("测试 VLM")}
-              </Button>
-            </div>
-            {vlmTestOpen ? <VlmTestPanel profile={profile} onClose={() => setVlmTestOpen(false)} /> : null}
-          </div>
-        ) : null}
-        {showApiFields ? (
-          <Field className="relay-field-user-agent" label="User-Agent">
-            <Input
-              value={profile.userAgent}
-              onChange={(event) => updateDraft({ userAgent: event.currentTarget.value })}
-              placeholder={t("留空使用默认值")}
-            />
-          </Field>
-        ) : null}
-      </div>
-      {showApiFields && profile.protocol === "chatCompletions" ? (
-        <div className="hint-line relay-protocol-hint">
-          <MessageCircle className="h-4 w-4" />
-          <span>{t("此上游会通过本地 127.0.0.1:57321 转成 Responses API，需要从 Codex++ 启动 Codex。")}</span>
-        </div>
-      ) : null}
-      <div className="hint-line relay-protocol-hint">
-        <ShieldCheck className="h-4 w-4" />
-        <span>{relayProfileModeHelp(profile)}</span>
-      </div>
-    </div>
-  );
-}
-
-type VlmTestState =
-  | { kind: "idle" }
-  | { kind: "running" }
-  | { kind: "done"; result: TestVlmResult };
-
-type TestVlmResult = {
-  status: string;
-  message: string;
-  vlmStatus: string;
-  httpCode: number | null;
-  durationMs: number;
-  error: string | null;
-  description: string | null;
-  model: string;
-  rawRequest: string | null;
-  rawResponse: string | null;
-};
-
-const VLM_TEST_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-
-/// 方向 C：选图即测 + 排障增强（spec §4）。
-/// 选完文件自动开跑；失败时给通俗诊断 + 复制错误 + 原始请求/响应折叠。
-function VlmTestPanel({
-  profile,
-  onClose,
-}: {
-  profile: Pick<RelayProfile, "vlmApiKey" | "vlmModel" | "vlmBaseUrl">;
-  onClose: () => void;
-}) {
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
-  const [state, setState] = useState<VlmTestState>({ kind: "idle" });
-  const [showRaw, setShowRaw] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const tr = (zh: string, params?: string[]) => (params ? tf(zh, params) : t(zh));
-
-  const runTest = async (url: string) => {
-    setState({ kind: "running" });
-    setLocalError(null);
-    try {
-      const res = await invoke<TestVlmResult>("test_vlm", {
-        request: {
-          apiKey: profile.vlmApiKey,
-          model: profile.vlmModel,
-          baseUrl: profile.vlmBaseUrl,
-          imageDataUrl: url,
-        },
-      });
-      setState({ kind: "done", result: res });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setState({
-        kind: "done",
-        result: {
-          status: "failed",
-          message: msg,
-          vlmStatus: "client_error",
-          httpCode: null,
-          durationMs: 0,
-          error: msg,
-          description: null,
-          model: profile.vlmModel,
-          rawRequest: null,
-          rawResponse: null,
-        },
-      });
-    }
-  };
-
-  // 选图即测：选完文件自动发起，无需二次点击（spec §4）。
-  const onFile = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setLocalError(t("请选择图片文件。"));
-      return;
-    }
-    if (file.size > VLM_TEST_MAX_IMAGE_BYTES) {
-      setLocalError(t("图片超过 10MB，请换一张较小的图片。"));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => setLocalError(t("读取图片失败，请重新选择"));
-    reader.onload = () => {
-      const url = typeof reader.result === "string" ? reader.result : null;
-      if (url) {
-        setDataUrl(url);
-        void runTest(url);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  // 复制完整排障信息（诊断 + 原始报文，无 API Key），可直接贴 issue（spec §3）。
-  const copyError = async () => {
-    if (state.kind !== "done") return;
-    const r = state.result;
-    const text = [
-      vlmTestTranslation(r.vlmStatus, r.httpCode ?? undefined, r.durationMs, tr),
-      `model: ${r.model}`,
-      r.httpCode != null ? `HTTP ${r.httpCode}` : null,
-      r.error ? `error: ${r.error}` : null,
-      r.rawRequest ? `--- request ---\n${r.rawRequest}` : null,
-      r.rawResponse ? `--- response ---\n${r.rawResponse}` : null,
-    ]
-      .filter((x) => x !== null)
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      setLocalError(t("复制失败，请从报文中手动复制。"));
-    }
-  };
-
-  const done = state.kind === "done" ? state.result : null;
-  const running = state.kind === "running";
-  const formReady = !!profile.vlmApiKey && !!profile.vlmModel && !!profile.vlmBaseUrl;
-  const canRun = !!dataUrl && formReady;
-
-  return (
-    <div className="vlm-test-panel">
-      <div className="modal-head">
-        <div>
-          <h2>{t("测试 VLM")}</h2>
-          <p className="modal-message">
-            {t("选一张图片立即验证当前 VLM 配置（使用表单当前值，无需保存）。")}
-          </p>
-        </div>
-        <button className="toast-close" aria-label={t("关闭窗口")} onClick={onClose} type="button">×</button>
-      </div>
-
-      <div className="vlm-test-upload">
-        <input
-          ref={fileInputRef}
-          accept="image/*"
-          onChange={(e) => {
-            onFile(e.currentTarget.files?.[0]);
-            e.currentTarget.value = "";
-          }}
-          type="file"
-          style={{ display: "none" }}
-        />
-        <Button disabled={running || !formReady} onClick={() => fileInputRef.current?.click()} size="sm" type="button" variant="secondary">
-          {dataUrl ? t("换图并测试") : t("选择图片并测试")}
-        </Button>
-        {dataUrl ? <img alt={t("图片预览")} className="vlm-test-preview" src={dataUrl} /> : null}
-        {running ? (
-          <p className="vlm-test-running">
-            <span className="vlm-test-spinner" aria-hidden="true" />
-            {t("正在调用 VLM…")}
-          </p>
-        ) : null}
-      </div>
-
-      {localError ? <p className="field-hint warn">{localError}</p> : null}
-
-      {done ? (
-        <div className="vlm-test-result">
-          <p className="vlm-test-summary" role="status">
-            {vlmTestTranslation(done.vlmStatus, done.httpCode ?? undefined, done.durationMs, tr)}
-          </p>
-          {done.description ? (
-            <pre className="vlm-test-description">{done.description}</pre>
-          ) : null}
-          {done.vlmStatus !== "ok" ? (
-            <button className="vlm-test-detail-toggle" onClick={() => void copyError()} type="button">
-              {t("复制错误")}
-            </button>
-          ) : null}
-          <button
-            className="vlm-test-detail-toggle"
-            aria-expanded={showRaw}
-            onClick={() => setShowRaw((v) => !v)}
-            type="button"
-          >
-            {showRaw ? t("隐藏原始报文") : t("显示原始报文")}
-          </button>
-          {showRaw ? (
-            <div className="vlm-test-raw">
-              <div className="label">{t("原始请求")}</div>
-              <pre className="vlm-test-description">{done.rawRequest ?? "-"}</pre>
-              <div className="label">{t("原始响应")}</div>
-              <pre className="vlm-test-description">{done.rawResponse ?? "-"}</pre>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      <Toolbar>
-        {dataUrl ? (
-          <Button disabled={!canRun || running} onClick={() => dataUrl && void runTest(dataUrl)} type="button">
-            {t("重测")}
-          </Button>
-        ) : null}
-        <Button onClick={onClose} type="button" variant="secondary">
-          {t("收起")}
-        </Button>
-      </Toolbar>
-    </div>
-  );
-}
-
-function AggregateRelayProfileEditor({
-  profile,
-  form,
-  onProfileChange,
-}: {
-  profile: RelayProfile;
-  form: BackendSettings;
-  onProfileChange: (value: RelayProfile) => void;
-}) {
-  const candidates = aggregateMemberCandidates(form, profile.id);
-  const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-  const memberIds = new Set(aggregate.members.map((member) => member.profileId));
-  const sessionProvider = normalizeRelaySessionProvider(profile.sessionProvider);
-  const updateAggregate = (nextAggregate: RelayAggregateConfig) => {
-    onProfileChange(normalizeAggregateRelayProfile({ ...profile, aggregate: nextAggregate }, form));
-  };
-  const toggleMember = (profileId: string, checked: boolean) => {
-    const members = checked
-      ? [...aggregate.members, { profileId, weight: 1 }]
-      : aggregate.members.filter((member) => member.profileId !== profileId);
-    updateAggregate({ ...aggregate, members });
-  };
-  const updateWeight = (profileId: string, weight: number) => {
-    updateAggregate({
-      ...aggregate,
-      members: aggregate.members.map((member) =>
-        member.profileId === profileId ? { ...member, weight: clampAggregateWeight(weight) } : member,
-      ),
-    });
-  };
-  const totalWeight = aggregate.members.reduce((total, member) => total + clampAggregateWeight(member.weight), 0);
-  const routes = aggregate.routes ?? [];
-  const routeTargetOptions = aggregate.members
-    .map((member) => {
-      const candidate = candidates.find((item) => item.id === member.profileId);
-      return { value: member.profileId, label: candidate?.name || t("未命名供应商") };
-    })
-    .filter((option) => option.value.trim() !== "");
-  const updateRoute = (index: number, patch: Partial<RelayAggregateRoute>) => {
-    updateAggregate({
-      ...aggregate,
-      routes: routes.map((route, routeIndex) => (routeIndex === index ? { ...route, ...patch } : route)),
-    });
-  };
-  const removeRoute = (index: number) => {
-    updateAggregate({ ...aggregate, routes: routes.filter((_, routeIndex) => routeIndex !== index) });
-  };
-  const addRoute = () => {
-    updateAggregate({
-      ...aggregate,
-      routes: [...routes, { pattern: "", profileId: aggregate.members[0]?.profileId ?? "", priority: 0 }],
-    });
-  };
-
-  return (
-    <div className="relay-profile-editor aggregate-editor">
-      <div className="relay-fields aggregate-fields">
-        <Field className="relay-field-name" label={t("名称")}>
-          <Input
-            value={profile.name}
-            onChange={(event) => onProfileChange({ ...profile, name: event.currentTarget.value })}
-            placeholder={t("例如 主力聚合池")}
-          />
-        </Field>
-        <Field className="relay-field-test-model" label={t("测试模型")}>
-          <Input
-            value={profile.testModel}
-            onChange={(event) => onProfileChange({ ...profile, testModel: event.currentTarget.value })}
-            placeholder={tf("留空使用默认：{0}", [form.relayTestModel || defaultSettings.relayTestModel])}
-          />
-        </Field>
-        <Field className="aggregate-strategy-field" label={t("聚合策略")}>
-          <AppSelect
-            value={aggregate.strategy}
-            onChange={(value) => updateAggregate({ ...aggregate, strategy: value })}
-            options={aggregateStrategyOptions.map((option) => ({ value: option.value, label: option.label }))}
-          />
-        </Field>
-        <Field className="relay-field-session-provider" label={t("Codex 会话身份")}>
-          <AppSelect
-            value={sessionProvider}
-            onChange={(value) => onProfileChange(normalizeAggregateRelayProfile({ ...profile, sessionProvider: value }, form))}
-            options={[
-              { value: "custom", label: t("Custom（默认）") },
-              { value: "openai", label: t("OpenAI（兼容 ChatGPT Remote）") },
-            ]}
-          />
-          <p className="field-hint">
-            {t("聚合请求仍由本地 Responses 代理轮转成员；OpenAI 身份用于让 ChatGPT Remote 识别会话。")}
-          </p>
-        </Field>
-      </div>
-      <div className="aggregate-strategy-grid">
-        {aggregateStrategyOptions.map((option) => (
-          <button
-            className={`mode-option aggregate-strategy-option ${aggregate.strategy === option.value ? "active" : ""}`}
-            key={option.value}
-            onClick={() => updateAggregate({ ...aggregate, strategy: option.value })}
-            type="button"
-          >
-            <strong>{option.label}</strong>
-            <span>{option.description}</span>
-          </button>
-        ))}
-      </div>
-      <div className="aggregate-members">
-        <div className="aggregate-members-head">
-          <div>
-            <strong>{t("成员供应商")}</strong>
-            <span>{t("只能勾选已填写 Base URL / Key 的 API 供应商，聚合供应商不会作为成员。")}</span>
-          </div>
-          <UiBadge variant="outline">{aggregate.members.length} / {candidates.length}</UiBadge>
-        </div>
-        {candidates.length ? (
-          <div className="aggregate-member-list">
-            {candidates.map((candidate) => {
-              const member = aggregate.members.find((item) => item.profileId === candidate.id);
-              const checked = memberIds.has(candidate.id);
-              return (
-                <label className={`aggregate-member-row ${checked ? "selected" : ""}`} key={candidate.id}>
-                  <input
-                    checked={checked}
-                    onChange={(event) => toggleMember(candidate.id, event.currentTarget.checked)}
-                    type="checkbox"
-                  />
-                  <span className="aggregate-member-summary">
-                    <strong>{candidate.name || t("未命名供应商")}</strong>
-                    <small>{relayModeLabel(candidate.relayMode)} · {relayProtocolLabel(candidate.protocol)} · {relayProfileConfigBrief(candidate)}</small>
-                  </span>
-                  <span className="aggregate-weight-box">
-                    <span>{t("权重")}</span>
-                    <Input
-                      disabled={!checked}
-                      min={1}
-                      onChange={(event) => updateWeight(candidate.id, Number.parseInt(event.currentTarget.value, 10))}
-                      type="number"
-                      value={String(member?.weight ?? 1)}
-                    />
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="empty">{t("先添加至少 1 个已填写 Base URL / Key 的 API 供应商，再创建聚合供应商。")}</div>
-        )}
-      </div>
-      <div className="aggregate-routes">
-        <div className="aggregate-routes-head">
-          <div>
-            <strong>{t("路由规则")}</strong>
-            <span>{t("按模型名自动路由到指定成员；仅支持 * 通配符，chat/completions 协议不走路由。")}</span>
-          </div>
-          <UiBadge variant="outline">{routes.length}</UiBadge>
-        </div>
-        {routes.length ? (
-          <div className="aggregate-route-list">
-            {routes.map((route, index) => (
-              <div className="aggregate-route-row" key={index}>
-                <Input
-                  onChange={(event) => updateRoute(index, { pattern: event.currentTarget.value })}
-                  placeholder={t("例如 deepseek-*")}
-                  value={route.pattern}
-                />
-                <AppSelect
-                  onChange={(value) => updateRoute(index, { profileId: value })}
-                  options={routeTargetOptions}
-                  value={route.profileId}
-                />
-                {!routeTargetOptions.some((option) => option.value === route.profileId) ? (
-                  <span className="aggregate-route-target-error">{t("路由目标必须是已勾选的聚合成员，请先在成员供应商中勾选。")}</span>
-                ) : null}
-                <div className="aggregate-route-priority">
-                  <span>{t("优先级")}</span>
-                  <Input
-                    min={0}
-                    onChange={(event) =>
-                      updateRoute(index, { priority: clampAggregateRoutePriority(Number.parseInt(event.currentTarget.value, 10)) })
-                    }
-                    type="number"
-                    value={String(route.priority)}
-                  />
-                </div>
-                <button
-                  className="aggregate-route-remove"
-                  onClick={() => removeRoute(index)}
-                  title={t("删除规则")}
-                  type="button"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="empty">{t("暂无路由规则，未匹配的模型会按聚合策略选择成员。")}</div>
-        )}
-        <div>
-          <Button disabled={!aggregate.members.length} onClick={addRoute} size="sm" variant="secondary">
-            <Plus className="h-4 w-4" />
-            {t("添加规则")}
-          </Button>
-        </div>
-      </div>
-      <div className="relay-grid compact aggregate-preview">
-        <Metric label={t("策略")} value={aggregateStrategyLabel(aggregate.strategy)} />
-        <Metric label={t("成员数量")} value={tf("{0} 个", [aggregate.members.length])} />
-        <Metric label={t("总权重")} value={`${totalWeight}`} />
-        <Metric label={t("序列化字段")} value="aggregate.strategy / aggregate.members / aggregate.routes" />
-      </div>
-      <div className="hint-line relay-protocol-hint">
-        <ShieldCheck className="h-4 w-4" />
-        <span>{aggregateStrategyHelp(aggregate.strategy)}</span>
-      </div>
-    </div>
-  );
-}
-
-function RelayContextManager({
-  form,
-  liveEntries,
-  relayFiles,
-  onFormChange,
-  actions,
-}: {
-  form: BackendSettings;
-  liveEntries: CodexContextEntries | null;
-  relayFiles: RelayFilesResult | null;
-  onFormChange: (value: BackendSettings) => void;
-  actions: Actions;
-}) {
-  const entries = contextEntriesWithLiveEntries(form, liveEntries);
-  const [activeKind, setActiveKind] = useState<ContextKind>("mcp");
-  const [editor, setEditor] = useState<{ kind: ContextKind; entry?: CodexContextEntry } | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  const visibleEntries = contextEntriesByKind(entries, activeKind);
-  const label = contextKindLabel(activeKind);
-
-  const syncContextEntries = async (next: BackendSettings) => {
-    const syncResult = await actions.syncLiveContextEntries(next, true);
-    if (!syncResult || !isSuccessStatus(syncResult.status)) return false;
-    await actions.refreshRelayFiles();
-    return true;
-  };
-
-  const saveEntry = async (kind: ContextKind, id: string, tomlBody: string) => {
-    const next = await actions.upsertContextEntry(form, kind, id, tomlBody);
-    if (!next) return;
-    onFormChange(next);
-    if (!(await syncContextEntries(next))) return;
-    setEditor(null);
-  };
-
-  const toggleContextEntryEnabled = async (entry: CodexContextEntry) => {
-    const nextBody = setContextEntryEnabled(entry.tomlBody, !entry.enabled);
-    const next = await actions.upsertContextEntry(form, entry.kind, entry.id, nextBody);
-    if (!next) return;
-    onFormChange(next);
-    await syncContextEntries(next);
-  };
-
-  const deleteEntry = async (entry: CodexContextEntry) => {
-    const next = await actions.deleteContextEntry(form, entry.kind, entry.id);
-    if (!next) return;
-    onFormChange(next);
-    await syncContextEntries(next);
-  };
-
-  const importJson = async (json: string) => {
-    const next = await actions.importMcpServersJson(form, json);
-    if (!next) return;
-    onFormChange(next);
-    if (!(await syncContextEntries(next))) return;
-    setImportOpen(false);
-  };
-
-  return (
-    <div className="relay-context-panel">
-      <div className="relay-context-head">
-        <div>
-          <strong>{t("Codex MCP&插件")}</strong>
-          <span>{t("MCP 与插件作为全局配置独立管理，切换任意供应商都会合并。")}</span>
-        </div>
-        <div className="relay-context-head-actions">
-          {activeKind === "mcp" ? (
-            <Button
-              onClick={() => {
-                setEditor(null);
-                setImportOpen(true);
-              }}
-              size="sm"
-              variant="secondary"
-            >
-              <Download className="h-4 w-4" />
-              {t("导入 JSON")}
-            </Button>
-          ) : null}
-          <Button onClick={() => setEditor({ kind: activeKind })} size="sm" variant="secondary">
-            <Plus className="h-4 w-4" />
-            {t("新增")}{label}
-          </Button>
-        </div>
-      </div>
-      <div className="segmented">
-        {contextKindOptions.map((option) => (
-          <button
-            className={activeKind === option.kind ? "active" : ""}
-            key={option.kind}
-            onClick={() => setActiveKind(option.kind)}
-            type="button"
-          >
-            <span>{option.label}</span>
-            <small>{contextEntriesByKind(entries, option.kind).length}</small>
-          </button>
-        ))}
-      </div>
-      <div className="relay-context-summary">
-        {t("当前共有")} {visibleEntries.length} {t("个")}{label}{t("；这些条目独立于供应商保存，会写入所有供应商切换后的 config.toml。")}
-      </div>
-      <div className="relay-context-list">
-        {visibleEntries.length ? (
-          visibleEntries.map((entry) => (
-            <div className="relay-context-row" key={`${entry.kind}-${entry.id}`}>
-              <strong className="context-title">{entry.title || entry.id}</strong>
-              <div className="relay-context-actions">
-                <button
-                  aria-checked={entry.enabled}
-                  aria-label={`contextEnabledSwitch-${entry.kind}-${entry.id}`}
-                  className={`context-enabled-switch ${entry.enabled ? "active" : ""}`}
-                  onClick={() => void toggleContextEntryEnabled(entry)}
-                  role="switch"
-                  title={entry.enabled ? t("禁用此扩展项") : t("启用此扩展项")}
-                  type="button"
-                >
-                  <span className="context-switch-track" aria-hidden="true">
-                    <span className="context-switch-thumb" />
-                  </span>
-                </button>
-                <Button onClick={() => setEditor({ kind: entry.kind, entry })} size="icon" title={t("编辑扩展项")} variant="ghost">
-                  <Edit3 className="h-4 w-4" />
-                </Button>
-                <Button
-                  className="relay-context-delete"
-                  onClick={() => void deleteEntry(entry)}
-                  size="icon"
-                  title={t("删除扩展项")}
-                  variant="ghost"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          ))
-        ) : (
-          <div className="empty">{t("暂无")}{label}{t("，可以从通用配置文件或这里新增。")}</div>
-        )}
-      </div>
-      {importOpen ? (
-        <McpJsonImporter actions={actions} onCancel={() => setImportOpen(false)} onImport={importJson} />
-      ) : null}
-      {editor ? (
-        <ContextEntryEditor
-          entry={editor.entry}
-          kind={editor.kind}
-          onCancel={() => setEditor(null)}
-          onSave={(kind, id, tomlBody) => void saveEntry(kind, id, tomlBody)}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-function McpJsonImporter({
-  actions,
-  onCancel,
-  onImport,
-}: {
-  actions: Actions;
-  onCancel: () => void;
-  onImport: (json: string) => void;
-}) {
-  const [json, setJson] = useState("");
-  const [preview, setPreview] = useState<McpImportPreviewResult | null>(null);
-
-  const runPreview = async () => {
-    const result = await actions.previewMcpServersJson(json);
-    setPreview(result && isSuccessStatus(result.status) ? result : null);
-  };
-
-  return (
-    <div aria-modal="true" className="modal-backdrop" role="dialog">
-      <div className="modal-card context-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{t("导入 MCP JSON")}</h2>
-            <p className="modal-message">{t("支持 mcpServers / servers 包裹，也支持直接粘贴单个服务器配置。")}</p>
-          </div>
-          <button aria-label={t("关闭窗口")} className="toast-close" onClick={onCancel} type="button">×</button>
-        </div>
-        <Field label={t("MCP 配置 JSON")}>
-          <Textarea
-            className="context-editor-textarea"
-            value={json}
-            onChange={(event) => {
-              setJson(event.currentTarget.value);
-              setPreview(null);
-            }}
-            placeholder={'{\n  "mcpServers": {\n    "context7": {\n      "command": "npx",\n      "args": ["-y", "@upstash/context7-mcp"]\n    }\n  }\n}'}
-            spellCheck={false}
-          />
-        </Field>
-        {preview ? (
-          <div className="relay-context-summary">
-            <div>{tf("将导入 {0} 个：{1}", [preview.entries.length, preview.entries.map((item) => item.id).join("、")])}</div>
-            {preview.warnings.map((warning) => <div key={warning}>{warning}</div>)}
-          </div>
-        ) : null}
-        <Toolbar>
-          <Button disabled={!json.trim()} onClick={() => void runPreview()} size="sm" variant="secondary">{t("预览")}</Button>
-          <Button disabled={!preview} onClick={() => onImport(json)} size="sm">
-            <Download className="h-4 w-4" />
-            {t("确认导入")}
-          </Button>
-          <Button onClick={onCancel} size="sm" variant="secondary">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function ContextEntryEditor({
-  kind,
-  entry,
-  onCancel,
-  onSave,
-}: {
-  kind: ContextKind;
-  entry?: CodexContextEntry;
-  onCancel: () => void;
-  onSave: (kind: ContextKind, id: string, tomlBody: string) => void;
-}) {
-  const [draftKind, setDraftKind] = useState<ContextKind>(entry?.kind ?? kind);
-  const [id, setId] = useState(entry?.id ?? "");
-  const [tomlBody, setTomlBody] = useState(entry?.tomlBody ?? "");
-  const canSave = id.trim().length > 0;
-
-  return (
-    <div className="context-editor">
-      <div className="context-editor-fields">
-        <Field label={t("类型")}>
-          <AppSelect
-            disabled={!!entry}
-            value={draftKind}
-            onChange={(value) => setDraftKind(value)}
-            options={contextKindOptions.map((option) => ({ value: option.kind, label: option.label }))}
-          />
-        </Field>
-        <Field label="ID">
-          <Input
-            disabled={!!entry}
-            value={id}
-            onChange={(event) => setId(event.currentTarget.value.trim())}
-            placeholder={t("例如 context7")}
-          />
-        </Field>
-      </div>
-      <Field label={t("TOML 配置体")}>
-        <Textarea
-          className="context-editor-textarea"
-          value={tomlBody}
-          onChange={(event) => setTomlBody(event.currentTarget.value)}
-          placeholder={t("只填写表头下面的内容，例如：\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp\"]")}
-          spellCheck={false}
-        />
-      </Field>
-      <Toolbar>
-        <Button disabled={!canSave} onClick={() => onSave(draftKind, id.trim(), tomlBody)} size="sm">
-          <Save className="h-4 w-4" />
-          {t("保存扩展项")}
-        </Button>
-        <Button onClick={onCancel} size="sm" variant="secondary">{t("取消")}</Button>
-      </Toolbar>
-    </div>
-  );
-}
-
-function SyncedTextarea({
-  value,
-  onValueChange,
-  className,
-}: {
-  value: string;
-  onValueChange: (value: string) => void;
-  className?: string;
-}) {
-  const [localValue, setLocalValue] = useState(value);
-  const isFocusedRef = useRef(false);
-  const latestExternalValueRef = useRef(value);
-
-  useEffect(() => {
-    latestExternalValueRef.current = value;
-    if (!isFocusedRef.current) {
-      setLocalValue(value);
-    }
-  }, [value]);
-
-  return (
-    <Textarea
-      className={className}
-      value={localValue}
-      onBlur={() => {
-        isFocusedRef.current = false;
-        setLocalValue(latestExternalValueRef.current);
-      }}
-      onChange={(event) => {
-        const next = event.currentTarget.value;
-        setLocalValue(next);
-        onValueChange(next);
-      }}
-      onFocus={() => {
-        isFocusedRef.current = true;
-      }}
-      spellCheck={false}
-    />
-  );
-}
-
-function RelayFileEditors({
-  contextProfile,
-  profile,
-  form,
-  isActive,
-  profileId,
-  onFormChange,
-  onProfileChange,
-  actions,
-}: {
-  contextProfile: RelayProfile;
-  profile: RelayProfile;
-  form: BackendSettings;
-  isActive: boolean;
-  profileId: string;
-  onFormChange: (value: BackendSettings) => void;
-  onProfileChange: (value: RelayProfile) => void;
-  actions: Actions;
-}) {
-  const configPreview = effectiveRelayConfigPreview(profile, form, contextProfile);
-  const entries = contextEntriesForProfile(form, contextProfile);
-  return (
-    <div className="relay-file-grid">
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>{t("config.toml 预览")}</strong>
-            <span>{isActive ? t("当前供应商切换后会写入的预览；上下文开关变化会立即反映") : t("切换到此供应商时会写入的预览；上下文开关变化会立即反映")}</span>
-          </div>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={configPreview}
-          onValueChange={(value) => {
-            const withoutCommon = stripCommonConfigTextFallback(
-              value,
-              relayCombinedCommonConfig(form),
-            );
-            const configContents = stripContextEntriesFromConfig(withoutCommon, entries);
-            onProfileChange(deriveRelayProfileFromFiles({
-              ...profile,
-              configContents,
-            }));
-          }}
-        />
-      </div>
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>{t("通用配置文件")}</strong>
-            <span>{t("只保留非 MCP、插件的跨供应商配置；MCP&插件在独立页面管理。")}</span>
-          </div>
-          <Button
-            onClick={async () => {
-              const extracted = await actions.extractRelayCommonConfig(profile.configContents || "");
-              if (!extracted) return;
-              const split = splitContextConfigText(extracted.commonConfigContents || "");
-              if (!split.common.trim() && !split.context.trim()) {
-                await actions.showMessage(t("通用配置文件"), t("当前供应商 config.toml 里没有可提取的通用配置。"), "failed");
-                return;
-              }
-              const promotedProfile = {
-                ...profile,
-                configContents: extracted.profileConfigContents,
-              };
-              const next = syncLegacyRelayFields({
-                ...form,
-                relayCommonConfigContents: split.common,
-                relayContextConfigContents: joinTomlSectionsRootFirst([form.relayContextConfigContents || "", split.context]),
-                relayProfiles: form.relayProfiles.map((item) => (item.id === profileId ? promotedProfile : item)),
-              });
-              onFormChange(next);
-              onProfileChange(promotedProfile);
-              await actions.saveSettingsValue(next, false);
-            }}
-            size="sm"
-            type="button"
-            variant="secondary"
-          >
-            <Download className="h-4 w-4" />
-            {t("提取当前供应商配置")}
-          </Button>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={form.relayCommonConfigContents}
-          onValueChange={(value) => onFormChange({ ...form, relayCommonConfigContents: value })}
-        />
-      </div>
-      <div className="relay-file-panel">
-        <div className="relay-file-head">
-          <div>
-            <strong>auth.json</strong>
-            <span>{isActive
-              ? profile.relayMode === "pureApi"
-                ? t("当前使用中：保留此供应商的 auth 存档，避免 Codex 登录密钥覆盖供应商密钥")
-                : t("当前使用中：打开时从 ~/.codex/auth.json 回填，保存后会作为此供应商 auth 存档")
-              : t("切换到此供应商时会写入 ~/.codex/auth.json")}</span>
-          </div>
-        </div>
-        <SyncedTextarea
-          className="relay-file-textarea"
-          value={profile.authContents}
-          onValueChange={(value) => onProfileChange(deriveRelayProfileFromFiles({ ...profile, authContents: value }))}
-        />
-      </div>
-    </div>
-  );
-}
-
-function ProviderDoctorModal({
-  result,
-  running,
-  onClose,
-}: {
-  result: ProviderDoctorResult | null;
-  running: boolean;
-  onClose: () => void;
-}) {
-  const steps = providerDoctorSteps(result, running);
-  const doneCount = steps.filter((step) => step.state === "ok" || step.state === "warning" || step.state === "failed").length;
-  const progress = Math.round((doneCount / steps.length) * 100);
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card provider-doctor-modal">
-        <div className="modal-head">
-          <div>
-            <h2>Provider Doctor</h2>
-            <p>{running ? t("正在诊断供应商，请稍候。") : result?.summary ?? t("诊断已完成。")}</p>
-          </div>
-          <UiBadge variant={result && !isSuccessStatus(result.status) ? "outline" : "secondary"}>
-            {running ? t("诊断中") : result && !isSuccessStatus(result.status) ? t("异常") : t("完成")}
-          </UiBadge>
-        </div>
-        <div className="provider-doctor-progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} role="progressbar">
-          <div style={{ width: `${progress}%` }} />
-        </div>
-        <div className="provider-doctor-step-list">
-          {steps.map((step) => (
-            <div className={`provider-doctor-step ${step.state}`} key={step.id}>
-              <span className="provider-doctor-step-icon">
-                {step.state === "running" ? (
-                  <RefreshCw className="h-4 w-4" />
-                ) : step.state === "ok" ? (
-                  <CheckCircle2 className="h-4 w-4" />
-                ) : step.state === "warning" ? (
-                  <ShieldAlert className="h-4 w-4" />
-                ) : step.state === "failed" ? (
-                  <Info className="h-4 w-4" />
-                ) : (
-                  <span />
-                )}
-              </span>
-              <div>
-                <strong>{step.title}</strong>
-                <small>{step.detail}</small>
-              </div>
-            </div>
-          ))}
-        </div>
-        {result?.recommendation ? <p className="provider-doctor-recommendation">{result.recommendation}</p> : null}
-        <div className="modal-actions">
-          <Button disabled={running} onClick={onClose} variant="secondary">
-            {running ? t("诊断中") : t("关闭")}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-type ProviderDoctorStepState = "pending" | "running" | "ok" | "warning" | "failed";
-
-function providerDoctorSteps(
-  result: ProviderDoctorResult | null,
-  running: boolean,
-): Array<{ id: string; title: string; detail: string; state: ProviderDoctorStepState }> {
-  const base = [
-    { id: "config", title: t("配置完整性"), pending: t("等待检查 Base URL / API Key。") },
-    { id: "models", title: t("模型列表"), pending: t("等待检查 /v1/models。") },
-    { id: "request", title: t("真实请求"), pending: t("等待发送一次测试请求。") },
-    { id: "recommendation", title: t("处理建议"), pending: t("等待生成建议。") },
-  ];
-  if (!result) {
-    return base.map((step, index) => ({
-      id: step.id,
-      title: step.title,
-      detail: index === 0 && running ? t("正在检查配置完整性…") : step.pending,
-      state: index === 0 && running ? "running" : "pending",
-    }));
-  }
-  const checks = new Map(result.checks.map((check) => [check.id, check]));
-  return base.map((step) => {
-    if (step.id === "recommendation") {
-      return {
-        id: step.id,
-        title: step.title,
-        detail: result.recommendation || step.pending,
-        state: result.status === "failed" ? "warning" : "ok",
-      };
-    }
-    const check = checks.get(step.id);
-    if (!check) {
-      return {
-        id: step.id,
-        title: step.title,
-        detail: step.id === "models" || step.id === "request" ? t("该步骤未执行。") : step.pending,
-        state: "pending",
-      };
-    }
-    return {
-      id: step.id,
-      title: check.title || step.title,
-      detail: check.detail,
-      state: check.status === "ok" ? "ok" : check.status === "warning" ? "warning" : "failed",
-    };
-  });
-}
-
-function ModeSelector({ launchMode, actions }: { launchMode: LaunchMode; actions: Actions }) {
-  return (
-    <div className="mode-grid">
-      <button
-        className={`mode-option ${launchMode === "relay" ? "active" : ""}`}
-        onClick={() => void actions.setLaunchMode("relay")}
-        type="button"
-      >
-        <strong>{t("兼容增强")}</strong>
-        <span>{t("适合官方登录或官方混入 API Key；保留会话删除、导出和用户脚本，关闭插件市场相关增强。")}</span>
-      </button>
-      <button
-        className={`mode-option ${launchMode === "patch" ? "active" : ""}`}
-        onClick={() => void actions.setLaunchMode("patch")}
-        type="button"
-      >
-        <strong>{t("完整增强")}</strong>
-        <span>{t("适合纯 API；启用插件市场、会话删除导出等全部页面能力。")}</span>
-      </button>
-    </div>
-  );
-}
-
-function FeatureItem({ title, detail, enabled }: { title: string; detail: string; enabled: boolean }) {
-  return (
-    <div className="feature-item">
-      <div>
-        <strong>{title}</strong>
-        <span>{detail}</span>
-      </div>
-      <Badge status={enabled ? "ok" : "disabled"} />
-    </div>
-  );
-}
-
-function FeatureGroup({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
-  return (
-    <section className="feature-group">
-      <div className="feature-group-head">
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </div>
-      <div className="feature-switch-grid">{children}</div>
-    </section>
-  );
-}
-
-function FeatureToggle({
-  title,
-  detail,
-  checked,
-  disabled = false,
-  onChange,
-}: {
-  title: string;
-  detail: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <label className={`feature-toggle ${disabled ? "disabled" : ""}`}>
-      <input
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-        type="checkbox"
-      />
-      <span>
-        <strong>{title}</strong>
-        <small>{detail}</small>
-      </span>
-      <ToggleVisual />
-    </label>
-  );
-}
-
-function ToggleVisual() {
-  return (
-    <span aria-hidden="true" className="toggle-switch-visual">
-      <span className="toggle-switch-thumb" />
-    </span>
-  );
-}
-
-function formatBytes(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let value = bytes;
-  let index = 0;
-  while (value >= 1024 && index < units.length - 1) {
-    value /= 1024;
-    index += 1;
-  }
-  return `${value >= 10 || index === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[index]}`;
-}
-
-function formatProgressPercent(value: number): string {
-  if (!Number.isFinite(value)) return "0.00";
-  return Math.min(100, Math.max(0, value)).toFixed(2);
-}
-
-function GuideList({ items }: { items: string[] }) {
-  return (
-    <div className="guide-list">
-      {items.map((item, index) => (
-        <div className="guide-step" key={item}>
-          <span>{index + 1}</span>
-          <p>{item}</p>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function DreamSkinUnsavedDialog({
-  onSave,
-  onDiscard,
-  onCancel,
-}: {
-  onSave: () => void;
-  onDiscard: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card">
-        <div className="modal-head">
-          <div>
-            <h2>{t("主题有未保存修改")}</h2>
-            <p className="modal-message">{t("保存修改后继续，或放弃修改。")}</p>
-          </div>
-          <button className="toast-close" onClick={onCancel} type="button">×</button>
-        </div>
-        <Toolbar>
-          <Button onClick={onSave}>
-            <Save className="h-4 w-4" />
-            {t("保存并继续")}
-          </Button>
-          <Button onClick={onDiscard} variant="secondary">{t("放弃修改")}</Button>
-          <Button onClick={onCancel} variant="outline">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function NoticeDialog({
-  notice,
-  onClose,
-}: {
-  notice: { title: string; message: string; status?: Status };
-  onClose: () => void;
-}) {
-  useEffect(() => {
-    const timer = window.setTimeout(onClose, 4200);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  return (
-    <div className="toast-wrap" role="status" aria-live="polite">
-      <div className={`toast-card ${notice.status === "failed" ? "failed" : ""}`}>
-        <div className="toast-progress" />
-        <div className="toast-icon">
-          {notice.status === "failed" ? <Bell className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-        </div>
-        <div className="toast-body">
-          <h2>{notice.title}</h2>
-          <p>{notice.message}</p>
-        </div>
-        <button className="toast-close" onClick={onClose} type="button">×</button>
-      </div>
-    </div>
-  );
-}
-
-function ConfirmDialog({
-  confirm,
-  onConfirm,
-  onCancel,
-}: {
-  confirm: { title: string; message: string; confirmText: string; cancelText: string };
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card confirm-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{confirm.title}</h2>
-          </div>
-          <button className="toast-close" onClick={onCancel} type="button">×</button>
-        </div>
-        <div className="confirm-modal-body">
-          <p className="modal-message">{confirm.message}</p>
-        </div>
-        <Toolbar className="confirm-modal-actions">
-          <Button onClick={onConfirm}>
-            <Trash2 className="h-4 w-4" />
-            {confirm.confirmText}
-          </Button>
-          <Button onClick={onCancel} variant="secondary">{confirm.cancelText}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function SessionIndexCleanupDialog({
-  request,
-  onConfirm,
-  onCancel,
-}: {
-  request: { candidates: SessionIndexCleanupCandidate[] };
-  onConfirm: (selectedIds: string[]) => void;
-  onCancel: () => void;
-}) {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const allSelected = request.candidates.length > 0 && selectedIds.size === request.candidates.length;
-  const toggleCandidate = (id: string, selected: boolean) => {
-    setSelectedIds((current) => {
-      const next = new Set(current);
-      if (selected) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  };
-
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card session-index-cleanup-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{t("清理幽灵任务索引")}</h2>
-            <p className="modal-message">
-              {tf("发现 {0} 条仅存在于 session_index.jsonl、未在本地数据库或 rollout 中找到来源的候选记录。它们也可能是云端或尚未落盘的任务，请逐项核对。任务标题仅用于预览，实际按 thread ID 与数据来源判断。清理前请先完全退出 Codex App / ChatGPT。", [request.candidates.length])}
-            </p>
-          </div>
-          <button className="toast-close" onClick={onCancel} type="button">×</button>
-        </div>
-        <label className="session-index-cleanup-select-all">
-          <input
-            checked={allSelected}
-            onChange={(event) => {
-              setSelectedIds(event.target.checked ? new Set(request.candidates.map((candidate) => candidate.id)) : new Set());
-            }}
-            type="checkbox"
-          />
-          <span>{t("选择全部候选记录")}</span>
-        </label>
-        <div className="session-index-cleanup-list">
-          {request.candidates.map((candidate) => (
-            <label className="session-index-cleanup-item" key={candidate.id}>
-              <input
-                checked={selectedIds.has(candidate.id)}
-                onChange={(event) => toggleCandidate(candidate.id, event.target.checked)}
-                type="checkbox"
-              />
-              <span>
-                <strong>{candidate.threadName || t("未命名任务")}</strong>
-                <code>{candidate.id}</code>
-                <small>{candidate.updatedAt}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-        <Toolbar>
-          <Button disabled={selectedIds.size === 0} onClick={() => onConfirm(Array.from(selectedIds))}>
-            <Trash2 className="h-4 w-4" />
-            {tf("确认清理 {0} 条", [selectedIds.size])}
-          </Button>
-          <Button onClick={onCancel} variant="secondary">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function PendingProviderImportDialog({
-  request,
-  onConfirm,
-  onDismiss,
-}: {
-  request: ProviderImportRequest;
-  onConfirm: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card provider-import-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{t("导入 Codex++ 供应商")}</h2>
-            <p>{t("检测到来自网页的供应商配置导入请求，确认后会写入本机 Codex++ 管理工具。")}</p>
-          </div>
-          <button className="toast-close" onClick={onDismiss} type="button">×</button>
-        </div>
-        <div className="metric-list">
-          <Metric label={t("名称")} value={request.name || t("未命名供应商")} />
-          <Metric label="Base URL" value={request.baseUrl || t("未填写")} />
-          <Metric label={t("协议")} value={providerImportWireApiLabel(request.wireApi)} />
-          <Metric label={t("模式")} value={providerImportRelayModeLabel(request.relayMode)} />
-          <Metric label="API Key" value={maskSecret(request.apiKey)} />
-        </div>
-        <div className="hint-line" role="note">
-          {t("安全提示：网页链接中的自定义 config.toml 和 auth.json 不会执行；管理工具只会使用上方字段生成受管配置。")}
-        </div>
-        <Toolbar>
-          <Button onClick={onConfirm}>
-            <Download className="h-4 w-4" />
-            {t("确认导入")}
-          </Button>
-          <Button onClick={onDismiss} variant="secondary">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function DreamSkinCommunityLinkDialog({
-  versionId,
-  onConfirm,
-  onDismiss,
-}: {
-  versionId: string;
-  onConfirm: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card provider-import-modal">
-        <div className="modal-head">
-          <div>
-            <h2>{t("从 DreamSkin.cc 安装主题")}</h2>
-            <p>{t("检测到网页一键换肤请求。确认后会从固定社区 API 下载，并在本机重新校验大小、SHA-256、ZIP 清单与 Safe CSS。")}</p>
-          </div>
-          <button className="toast-close" onClick={onDismiss} type="button">×</button>
-        </div>
-        <div className="metric-list">
-          <Metric label={t("主题版本 ID")} value={versionId} />
-          <Metric label={t("来源")} value="api.dreamskin.cc" />
-        </div>
-        <div className="hint-line" role="note">
-          {t("链接不能携带任意下载地址、文件路径或命令；安装后主题会进入“我的主题”，不会自动重启 Codex。")}
-        </div>
-        <Toolbar>
-          <Button onClick={onConfirm}>
-            <Download className="h-4 w-4" />
-            {t("下载并安装")}
-          </Button>
-          <Button onClick={onDismiss} variant="secondary">{t("取消")}</Button>
-        </Toolbar>
-      </div>
-    </div>
-  );
-}
-
-function TaskProgressBox({ progress, title, completedTitle = t("上次修复结果") }: { progress: TaskProgress; title: string; completedTitle?: string }) {
-  if (!progress.active && progress.percent <= 0) return null;
-  return (
-    <div className="provider-sync-progress task-progress" data-active={progress.active}>
-      <div className="provider-sync-progress-head">
-        <strong>{progress.active ? title : completedTitle}</strong>
-        <span>{formatProgressPercent(progress.percent)}%</span>
-      </div>
-      <div
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={progress.percent}
-        className="provider-sync-progress-bar"
-        role="progressbar"
-      >
-        <div className="provider-sync-progress-fill" style={{ width: `${progress.percent}%` }} />
-      </div>
-      <small>{progress.message}</small>
-    </div>
-  );
-}
-
-function Panel({ children, fill = false, className = "" }: { children: React.ReactNode; fill?: boolean; className?: string }) {
-  return (
-    <Card className={`panel ${fill ? "fill" : ""} ${className}`}>
-      {children}
-    </Card>
-  );
-}
-
-function CardHead({ title, detail }: { title: string; detail: string }) {
-  return (
-    <CardHeader className="panel-head">
-      <CardTitle>{title}</CardTitle>
-      <CardDescription>{detail}</CardDescription>
-    </CardHeader>
-  );
-}
-
-function Toolbar({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`toolbar ${className}`.trim()}>{children}</div>;
-}
-
-function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
-  return (
-    <Label className={`field ${className}`}>
-      <span>{label}</span>
-      {children}
-    </Label>
-  );
-}
-
-type AppSelectOption<T extends string> = {
-  value: T;
-  label: ReactNode;
-  disabled?: boolean;
-  title?: string;
-};
-
-function AppSelect<T extends string>({
-  value,
-  options,
-  onChange,
-  disabled = false,
-  className = "",
-  title = "",
-}: {
-  value: T;
-  options: AppSelectOption<T>[];
-  onChange: (value: T) => void;
-  disabled?: boolean;
-  className?: string;
-  title?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const selected = options.find((option) => option.value === value) || options[0];
-  const selectOption = (option: AppSelectOption<T>) => {
-    if (option.disabled) return;
-    onChange(option.value);
-    setOpen(false);
-  };
-  return (
-    <div
-      className={`app-select ${open ? "open" : ""} ${disabled ? "disabled" : ""} ${className}`.trim()}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
-      }}
-    >
-      <button
-        aria-expanded={open}
-        className="app-select-trigger"
-        disabled={disabled}
-        onClick={() => setOpen((current) => !current)}
-        title={title}
-        type="button"
-      >
-        <span>{selected?.label ?? value}</span>
-        <ChevronDown className="h-4 w-4" />
-      </button>
-      {open && !disabled ? (
-        <div className="app-select-menu" role="listbox">
-          {options.map((option) => (
-            <button
-              aria-selected={option.value === value}
-              className={`app-select-option ${option.value === value ? "selected" : ""}`}
-              disabled={option.disabled}
-              key={option.value}
-              onClick={() => selectOption(option)}
-              onMouseDown={(event) => {
-                event.preventDefault();
-                selectOption(option);
-              }}
-              title={option.title}
-              type="button"
-            >
-              {option.value === value ? <CheckCircle2 className="h-4 w-4" /> : <span className="app-select-option-spacer" />}
-              <span>{option.label}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function StatusRow({ title, status = "unknown", path }: { title: string; status?: string; path?: string | null }) {
-  return (
-    <div className="status-row">
-      <span>{title}</span>
-      <Badge status={status} />
-      <code>{path || t("未记录路径")}</code>
-    </div>
-  );
+/** 某张设置卡片所在的分类（深链「滚到版本与更新」之类）。 */
+function settingsSectionsFor(sectionId: string): string[] {
+  const entry = settingsNavEntries(true).find((candidate) => candidate.sections?.includes(sectionId));
+  return entry?.sections ?? ["app-settings-general"];
 }
 
 function Badge({ status }: { status: string }) {
   return <UiBadge className={statusClass(status)} variant="secondary">{statusLabel(status)}</UiBadge>;
-}
-
-function LatestLaunch({ status }: { status: LaunchStatus | null }) {
-  if (!status) return <div className="empty">{t("暂无启动状态。")}</div>;
-  return (
-    <div className="metric-list">
-      <Metric label={t("状态")} value={status.status} />
-      <Metric label={t("消息")} value={status.message} />
-      <Metric label="Debug" value={String(status.debug_port ?? "-")} />
-      <Metric label="Helper" value={String(status.helper_port ?? "-")} />
-      <Metric label={t("时间")} value={formatTime(status.started_at_ms)} />
-    </div>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-
-function ScriptRow({ script, actions }: { script: NonNullable<UserScriptInventory["scripts"]>[number]; actions: Actions }) {
-  const source = script.market_id ? tf("市场 · {0}", [script.version || t("未知版本")]) : script.source === "builtin" ? t("内置") : t("用户");
-  const canDelete = script.source === "user";
-  return (
-    <div className="table-row">
-      <span>{script.name}</span>
-      <span>{source}</span>
-      <span>{script.enabled ? t("启用") : t("关闭")}</span>
-      <span>{script.status}</span>
-      <div className="script-row-actions">
-        <Button onClick={() => void actions.setUserScriptEnabled(script.key, !script.enabled)} size="sm" variant="secondary">
-          {script.enabled ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
-          {script.enabled ? t("禁用") : t("启用")}
-        </Button>
-        {canDelete ? (
-          <Button onClick={() => void actions.deleteUserScript(script.key)} size="sm" variant="outline">
-            <Trash2 className="h-4 w-4" />
-            {t("删除")}
-          </Button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function routeTitle(route: Route) {
-  return routes.find((item) => item.id === route)?.label ?? t("概览");
-}
-
-function routeSubtitle(route: Route) {
-  const subtitles: Record<Route, string> = {
-    overview: t("检查问题、启动与快速修复"),
-    relay: t("管理 API 供应商、协议、Key 与配置文件"),
-    grok: t("管理 Grok CLI 的模型与 API 端点"),
-    relayEnvironment: t("排查可能干扰中转站配置的本机环境"),
-    sessions: t("查看、删除和修复 Codex 本地会话"),
-    context: t("独立管理 MCP 服务器与插件"),
-    skills: t("从 GitHub 仓库安装 Skill 到 Codex"),
-    weixin: t("通过个人微信连接本机 Codex 会话"),
-    enhance: t("会话删除、导出和脚本能力"),
-    dreamSkin: t("Codex-Dream-Skin 风格主题和换图"),
-    zedRemote: t("管理 Codex SSH 项目并加入 Zed workspace"),
-    userScripts: t("内置和用户自定义脚本清单"),
-    maintenance: t("入口安装、修复、Watcher 与手动启动"),
-    about: t("版本信息、项目链接、GitHub Release 更新、日志与诊断"),
-    settings: t("主题和启动参数"),
-  };
-  return subtitles[route];
-}
-
-const contextKindOptions: Array<{ kind: ContextKind; label: string; tableName: string }> = [
-  { kind: "mcp", label: "MCP", tableName: "mcp_servers" },
-  { kind: "skill", label: "Skills", tableName: "skills" },
-  { kind: "plugin", label: t("插件"), tableName: "plugins" },
-];
-
-function contextKindLabel(kind: ContextKind) {
-  return contextKindOptions.find((option) => option.kind === kind)?.label ?? t("扩展项");
-}
-
-function contextEntriesFromSettings(settings: BackendSettings): CodexContextEntries {
-  const commonConfig = normalizeDuplicateTomlTables(settings.relayContextConfigContents || "");
-  return {
-    mcpServers: parseContextEntries(commonConfig, "mcp", "mcp_servers"),
-    skills: parseContextEntries(commonConfig, "skill", "skills"),
-    plugins: parseContextEntries(commonConfig, "plugin", "plugins"),
-  };
 }
 
 function contextEntriesWithLiveEntries(settings: BackendSettings, liveEntries: CodexContextEntries | null): CodexContextEntries {
@@ -9448,572 +4616,10 @@ function withLiveEntryState(entry: CodexContextEntry, live?: CodexContextEntry):
   return live ? { ...entry, enabled: live.enabled } : entry;
 }
 
-function contextEntriesForProfile(settings: BackendSettings, profile: RelayProfile): CodexContextEntries {
-  return filterContextEntriesBySelection(contextEntriesFromSettings(settings), profile.contextSelection);
-}
-
-function contextEntriesFromConfig(configContents: string): CodexContextEntries {
-  return {
-    mcpServers: parseContextEntries(configContents, "mcp", "mcp_servers"),
-    skills: parseContextEntries(configContents, "skill", "skills"),
-    plugins: parseContextEntries(configContents, "plugin", "plugins"),
-  };
-}
-
-function mergeContextEntries(primary: CodexContextEntries, secondary: CodexContextEntries): CodexContextEntries {
-  return {
-    mcpServers: mergeContextEntryList(primary.mcpServers, secondary.mcpServers),
-    skills: mergeContextEntryList(primary.skills, secondary.skills),
-    plugins: mergeContextEntryList(primary.plugins, secondary.plugins),
-  };
-}
-
-function mergeContextEntryList(primary: CodexContextEntry[], secondary: CodexContextEntry[]): CodexContextEntry[] {
-  return dedupeContextEntryList([...primary, ...secondary]);
-}
-
-function dedupeContextEntryList(entries: CodexContextEntry[]): CodexContextEntry[] {
-  const byId = new Map<string, CodexContextEntry>();
-  for (const entry of entries) {
-    byId.set(entry.id, entry);
-  }
-  return Array.from(byId.values());
-}
-
-function parseContextEntries(commonConfig: string, kind: ContextKind, tableName: string): CodexContextEntry[] {
-  const anyHeaderPattern = /^\s*\[[^\]]+\]\s*$/;
-  const entries = new Map<string, CodexContextEntry>();
-  let currentId: string | null = null;
-  let body: string[] = [];
-
-  const flush = () => {
-    if (!currentId) return;
-    const tomlBody = ensureTrailingNewline(body.join("\n").trimEnd());
-    entries.set(currentId, {
-      id: currentId,
-      kind,
-      title: currentId,
-      summary: contextEntrySummary(tomlBody),
-      tomlBody,
-      enabled: contextEntryEnabled(tomlBody),
-    });
-  };
-
-  for (const line of commonConfig.split(/\r?\n/)) {
-    const path = tomlTablePathFromLine(line);
-    if (path?.[0] === tableName && path.length >= 2) {
-      const id = path[1];
-      if (currentId === id && path.length > 2) {
-        body.push(`[${path.slice(2).map(tomlKey).join(".")}]`);
-        continue;
-      }
-      flush();
-      currentId = id;
-      body = [];
-      continue;
-    }
-    if (currentId && anyHeaderPattern.test(line)) {
-      flush();
-      currentId = null;
-      body = [];
-      continue;
-    }
-    if (currentId) body.push(line);
-  }
-  flush();
-
-  return Array.from(entries.values());
-}
-
-function tomlTablePathFromLine(line: string): string[] | null {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  if (!match) return null;
-  return parseTomlDottedPath(match[1].trim());
-}
-
-function parseTomlDottedPath(path: string): string[] | null {
-  const parts: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | null = null;
-  let escaping = false;
-
-  for (const char of path) {
-    if (quote) {
-      if (quote === '"' && escaping) {
-        current += char;
-        escaping = false;
-      } else if (quote === '"' && char === "\\") {
-        escaping = true;
-      } else if (char === quote) {
-        quote = null;
-      } else {
-        current += char;
-      }
-      continue;
-    }
-
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === ".") {
-      if (!current.trim()) return null;
-      parts.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-
-  if (quote || escaping || !current.trim()) return null;
-  parts.push(current.trim());
-  return parts;
-}
-
-function contextEntrySummary(tomlBody: string) {
-  return tomlBody
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line && !line.startsWith("#") && !/^enabled\s*=/.test(line))
-    ?.slice(0, 96) ?? "";
-}
-
-function contextEntryEnabled(tomlBody: string) {
-  return !tomlBody.split(/\r?\n/).some((line) => /^\s*enabled\s*=\s*false\s*(#.*)?$/i.test(line));
-}
-
-function setContextEntryEnabled(tomlBody: string, enabled: boolean) {
-  const lines = tomlBody.trimEnd().split(/\r?\n/);
-  const nextValue = `enabled = ${enabled ? "true" : "false"}`;
-  let replaced = false;
-  const next = lines.map((line) => {
-    if (/^\s*enabled\s*=/.test(line)) {
-      replaced = true;
-      return nextValue;
-    }
-    return line;
-  });
-  if (!replaced) next.unshift(nextValue);
-  return ensureTrailingNewline(next.join("\n").trimEnd());
-}
-
-function ensureTrailingNewline(value: string) {
-  return value.trim() ? `${value}\n` : "";
-}
-
-function unquoteTomlKey(key: string) {
-  if (key.length >= 2 && ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'")))) {
-    return key.slice(1, -1);
-  }
-  return key;
-}
-
-function contextEntriesByKind(entries: CodexContextEntries, kind: ContextKind): CodexContextEntry[] {
-  if (kind === "mcp") return dedupeContextEntryList(entries.mcpServers);
-  if (kind === "skill") return dedupeContextEntryList(entries.skills);
-  return dedupeContextEntryList(entries.plugins);
-}
-
-function filterContextEntriesBySelection(entries: CodexContextEntries, selection: RelayContextSelection): CodexContextEntries {
-  const selected = {
-    mcp: new Set(selection.mcpServers.map((id) => id.trim()).filter(Boolean)),
-    skill: new Set(selection.skills.map((id) => id.trim()).filter(Boolean)),
-    plugin: new Set(selection.plugins.map((id) => id.trim()).filter(Boolean)),
-  };
-  return {
-    mcpServers: entries.mcpServers.filter((entry) => selected.mcp.has(entry.id)),
-    skills: entries.skills.filter((entry) => selected.skill.has(entry.id)),
-    plugins: entries.plugins.filter((entry) => selected.plugin.has(entry.id)),
-  };
-}
-
-function effectiveRelayConfigPreview(profile: RelayProfile, settings: BackendSettings, contextProfile = profile): string {
-  const entries = contextEntriesForProfile(settings, contextProfile);
-  const isolatedConfig = stripContextEntriesFromConfig(profile.configContents, entries);
-  const configWithLimits = applyContextLimitPreview(isolatedConfig, profile);
-  const profileAndCommon = mergeFeaturesTableForPreview(configWithLimits, settings.relayCommonConfigContents || "");
-  return joinTomlSectionsRootFirst([profileAndCommon, selectedContextConfigToml(entries)]);
-}
-
-function mergeFeaturesTableForPreview(profileConfig: string, commonConfig: string): string {
-  const profile = splitFeaturesTable(profileConfig);
-  const common = splitFeaturesTable(commonConfig);
-  if (!profile.body && !common.body) return joinTomlSectionsRootFirst([profileConfig, commonConfig]);
-
-  const profileKeys = new Set(tomlAssignmentKeys(profile.body));
-  const commonBody = common.body
-    .split(/\r?\n/)
-    .filter((line) => {
-      const key = tomlAssignmentKey(line);
-      return !key || !profileKeys.has(key);
-    })
-    .join("\n");
-  const mergedFeatures = ["[features]", commonBody, profile.body]
-    .filter((part) => part.trim())
-    .join("\n");
-  return joinTomlSectionsRootFirst([
-    profile.without,
-    common.without,
-    mergedFeatures,
-  ]);
-}
-
-function splitFeaturesTable(contents: string): { without: string; body: string } {
-  const lines = contents.trim().split(/\r?\n/);
-  const start = lines.findIndex((line) => line.trim() === "[features]");
-  if (start < 0) return { without: contents, body: "" };
-  let end = lines.length;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(lines[index])) {
-      end = index;
-      break;
-    }
-  }
-  return {
-    without: [...lines.slice(0, start), ...lines.slice(end)].join("\n"),
-    body: lines.slice(start + 1, end).join("\n"),
-  };
-}
-
-function tomlAssignmentKey(line: string): string | undefined {
-  return /^\s*([A-Za-z0-9_-]+)\s*=/.exec(line)?.[1];
-}
-
-function tomlAssignmentKeys(contents: string): string[] {
-  return contents.split(/\r?\n/).map(tomlAssignmentKey).filter((key): key is string => Boolean(key));
-}
-
-function selectedContextConfigToml(entries: CodexContextEntries): string {
-  const sections: string[] = [];
-  for (const option of contextKindOptions) {
-    for (const entry of dedupeContextEntryList(contextEntriesByKind(entries, option.kind))) {
-      if (!entry.enabled) continue;
-      sections.push(contextEntryToTomlSection(option.tableName, entry));
-    }
-  }
-  return ensureTrailingNewline(sections.join("\n\n"));
-}
-
-function allContextConfigToml(entries: CodexContextEntries): string {
-  const sections: string[] = [];
-  for (const option of contextKindOptions) {
-    for (const entry of dedupeContextEntryList(contextEntriesByKind(entries, option.kind))) {
-      sections.push(contextEntryToTomlSection(option.tableName, entry));
-    }
-  }
-  return ensureTrailingNewline(sections.join("\n\n"));
-}
-
-function contextEntryToTomlSection(tableName: string, entry: CodexContextEntry): string {
-  const parentHeader = `[${tableName}.${tomlKey(entry.id)}]`;
-  const body = entry.tomlBody
-    .trimEnd()
-    .split(/\r?\n/)
-    .map((line) => relativeContextSubtableToAbsolute(line, tableName, entry.id))
-    .join("\n");
-  return `${parentHeader}\n${body}`;
-}
-
-function relativeContextSubtableToAbsolute(line: string, tableName: string, id: string): string {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  if (!match) return line;
-  const subtable = match[1].trim();
-  if (!subtable || subtable.includes(".")) return line;
-  return `[${tableName}.${tomlKey(id)}.${tomlKey(subtable)}]`;
-}
-
-function syncLiveConfigContextState(liveConfigContents: string, settings: BackendSettings): string {
-  const entries = contextEntriesFromSettings(settings);
-  const withoutManaged = stripContextEntriesFromConfig(liveConfigContents, entries);
-  return joinTomlSectionsRootFirst([withoutManaged, selectedContextConfigToml(entries)]);
-}
-
-function relayCombinedCommonConfig(settings: BackendSettings): string {
-  return joinTomlSectionsRootFirst([settings.relayCommonConfigContents || "", settings.relayContextConfigContents || ""]);
-}
-
-function splitContextConfigText(configContents: string): { common: string; context: string } {
-  const entries = contextEntriesFromConfig(configContents);
-  return {
-    common: stripContextEntriesFromConfig(configContents, entries),
-    context: allContextConfigToml(entries),
-  };
-}
-
-function stripContextEntriesFromConfig(configContents: string, entries: CodexContextEntries): string {
-  const knownIds: Record<ContextKind, Set<string>> = {
-    mcp: new Set(entries.mcpServers.map((entry) => entry.id)),
-    skill: new Set(entries.skills.map((entry) => entry.id)),
-    plugin: new Set(entries.plugins.map((entry) => entry.id)),
-  };
-  const lines = configContents.split(/\r?\n/);
-  const kept: string[] = [];
-  let skipping = false;
-
-  for (const line of lines) {
-    const contextHeader = contextHeaderFromLine(line);
-    if (contextHeader) {
-      skipping = knownIds[contextHeader.kind].has(contextHeader.id);
-    } else if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      skipping = false;
-    }
-    if (!skipping) kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function stripCommonConfigTextFallback(configContents: string, commonConfig: string): string {
-  const anchors = commonConfigAnchors(commonConfig);
-  if (!anchors.rootKeys.size && !anchors.tableHeaders.size) return ensureTrailingNewline(configContents.trimEnd());
-
-  const kept: string[] = [];
-  let skippingTable = false;
-
-  for (const line of configContents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      skippingTable = anchors.tableHeaders.has(trimmed);
-      if (skippingTable) continue;
-    }
-    if (skippingTable) continue;
-    const key = tomlRootKeyFromLine(trimmed);
-    if (key && anchors.rootKeys.has(key)) continue;
-    kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function commonConfigAnchors(commonConfig: string): { rootKeys: Set<string>; tableHeaders: Set<string> } {
-  const rootKeys = new Set<string>();
-  const tableHeaders = new Set<string>();
-  let inRoot = true;
-
-  for (const line of commonConfig.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      inRoot = false;
-      tableHeaders.add(trimmed);
-      continue;
-    }
-    if (inRoot) {
-      const key = tomlRootKeyFromLine(trimmed);
-      if (key) rootKeys.add(key);
-    }
-  }
-
-  return { rootKeys, tableHeaders };
-}
-
-function tomlRootKeyFromLine(line: string): string | null {
-  if (!line || line.startsWith("#")) return null;
-  const index = line.indexOf("=");
-  if (index < 0) return null;
-  const key = line.slice(0, index).trim();
-  return key || null;
-}
-
-function contextHeaderFromLine(line: string): { kind: ContextKind; id: string } | null {
-  const path = tomlTablePathFromLine(line);
-  if (!path || path.length !== 2) return null;
-  const option = contextKindOptions.find((item) => item.tableName === path[0]);
-  return option ? { kind: option.kind, id: path[1] } : null;
-}
-
-function applyContextLimitPreview(configContents: string, profile: RelayProfile): string {
-  const replacements: Array<[string, string]> = [
-    ["model_context_window", profile.contextWindow],
-    ["model_auto_compact_token_limit", profile.autoCompactLimit],
-  ];
-  let lines = configContents.split(/\r?\n/);
-
-  for (const [key, value] of replacements) {
-    const trimmed = value.trim();
-    if (!trimmed) continue;
-    let replaced = false;
-    lines = lines.map((line) => {
-      if (!replaced && new RegExp(`^\\s*${key}\\s*=`).test(line)) {
-        replaced = true;
-        return `${key} = ${trimmed}`;
-      }
-      return line;
-    });
-    if (!replaced) {
-      const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-      const insertAt = firstTable >= 0 ? firstTable : lines.length;
-      lines.splice(insertAt, 0, `${key} = ${trimmed}`);
-    }
-  }
-
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function removeRootTomlKey(contents: string, key: string): string {
-  const lines: string[] = [];
-  let inRoot = true;
-  for (const line of contents.split(/\r?\n/)) {
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) inRoot = false;
-    if (inRoot && new RegExp(`^\\s*${key}\\s*=`).test(line)) continue;
-    lines.push(line);
-  }
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function joinTomlSections(sections: string[]): string {
-  return ensureTrailingNewline(
-    sections
-      .map((section) => section.trim())
-      .filter(Boolean)
-      .join("\n\n"),
-  );
-}
-
-function joinTomlSectionsRootFirst(sections: string[]): string {
-  const rootParts: string[] = [];
-  const tableParts: string[] = [];
-
-  for (const section of sections) {
-    const { root, tables } = splitTomlRootAndTables(section);
-    if (root.trim()) rootParts.push(root.trim());
-    if (tables.trim()) tableParts.push(tables.trim());
-  }
-
-  return normalizeDuplicateTomlTables(joinTomlSections([...dedupeTomlRootLines(rootParts), ...tableParts]));
-}
-
-function normalizeDuplicateTomlTables(contents: string): string {
-  const seenHeaders = new Set<string>();
-  const kept: string[] = [];
-  let skipping = false;
-
-  for (const line of contents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (/^\[[^\]]+\]$/.test(trimmed)) {
-      skipping = seenHeaders.has(trimmed);
-      seenHeaders.add(trimmed);
-      if (skipping) continue;
-    }
-    if (!skipping) kept.push(line);
-  }
-
-  return ensureTrailingNewline(kept.join("\n").trimEnd());
-}
-
-function dedupeTomlRootLines(rootParts: string[]): string[] {
-  const rootLines = rootParts
-    .join("\n")
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd());
-  const rootSeen = new Set<string>();
-  const kept: string[] = [];
-
-  for (let index = rootLines.length - 1; index >= 0; index -= 1) {
-    const line = rootLines[index];
-    const key = tomlRootKeyFromLine(line.trim());
-    if (key) {
-      if (rootSeen.has(key)) continue;
-      rootSeen.add(key);
-    }
-    kept.push(line);
-  }
-
-  const normalized = kept.reverse().join("\n").trim();
-  return normalized ? [normalized] : [];
-}
-
-function splitTomlRootAndTables(section: string): { root: string; tables: string } {
-  const lines = section.trim().split(/\r?\n/);
-  const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-  if (firstTable < 0) return { root: lines.join("\n"), tables: "" };
-  return {
-    root: lines.slice(0, firstTable).join("\n"),
-    tables: lines.slice(firstTable).join("\n"),
-  };
-}
-
-function tomlKey(key: string): string {
-  return /^[A-Za-z0-9_-]+$/.test(key) ? key : `"${tomlString(key)}"`;
-}
-
-function contextSelectionIds(selection: RelayContextSelection, kind: ContextKind): string[] {
-  if (kind === "mcp") return selection.mcpServers;
-  if (kind === "skill") return selection.skills;
-  return selection.plugins;
-}
-
-function setContextSelectionId(selection: RelayContextSelection, kind: ContextKind, id: string, checked: boolean): RelayContextSelection {
-  const next = {
-    mcpServers: [...selection.mcpServers],
-    skills: [...selection.skills],
-    plugins: [...selection.plugins],
-  };
-  const list = contextSelectionIds(next, kind);
-  const normalizedId = id.trim();
-  const exists = list.includes(normalizedId);
-  if (checked && normalizedId && !exists) list.push(normalizedId);
-  if (!checked && exists) list.splice(list.indexOf(normalizedId), 1);
-  return next;
-}
-
-function removeContextSelectionFromSettings(settings: BackendSettings, kind: ContextKind, id: string): BackendSettings {
-  return {
-    ...settings,
-    relayProfiles: settings.relayProfiles.map((profile) => ({
-      ...profile,
-      contextSelection: setContextSelectionId(profile.contextSelection, kind, id, false),
-    })),
-  };
-}
-
-function contextSelectionForAllEntries(settings: BackendSettings): RelayContextSelection {
-  const entries = contextEntriesFromSettings(settings);
-  return {
-    mcpServers: entries.mcpServers.map((entry) => entry.id),
-    skills: entries.skills.map((entry) => entry.id),
-    plugins: entries.plugins.map((entry) => entry.id),
-  };
-}
-
-function relayProfileEditorStatus(profile: RelayProfile, form: BackendSettings, isNew: boolean) {
-  if (isNew) return t("新建供应商需要先保存到列表");
-  if (!form.relayProfilesEnabled) return t("供应商配置总开关已关闭；当前只保存配置，不写入 Codex live 文件");
-  return profile.id === form.activeRelayId ? t("当前正在使用") : t("编辑后保存列表，再切换模式时会使用新配置");
-}
-
-function providerInitial(name: string) {
-  const trimmed = (name || t("供应商")).trim();
-  return Array.from(trimmed)[0]?.toUpperCase() || t("供");
-}
-
-function statusLabel(status: string) {
-  const labels: Record<string, string> = {
-    found: t("已找到"),
-    missing: t("缺失"),
-    installed: t("已安装"),
-    ok: t("正常"),
-    running: t("运行中"),
-    running_degraded: t("运行中（增强等待中）"),
-    starting: t("启动中"),
-    failed: t("失败"),
-    archived: t("已归档"),
-    accepted: t("已受理"),
-    not_checked: t("未检查"),
-    not_implemented: t("未实现"),
-    disabled: t("已禁用"),
-    unknown: t("未知"),
-  };
-  return labels[status] ?? status;
-}
-
-function statusClass(status: string) {
-  if (["found", "installed", "ok", "running", "running_degraded"].includes(status)) return "good";
-  if (["failed", "missing"].includes(status)) return "bad";
-  return "warn";
-}
-
-function isSuccessStatus(status?: Status) {
-  return status === "ok" || status === "accepted";
+/// 后端「降级但流程可继续」的状态。目前用于回填跳过（live config.toml 语法
+/// 错误，issue #618）：要在提示用户的同时继续执行，不能当成失败中断。
+function isDegradedStatus(status?: Status) {
+  return status === "degraded";
 }
 
 function truncateSessionDeletePreview(value: string) {
@@ -10021,381 +4627,15 @@ function truncateSessionDeletePreview(value: string) {
   return normalized.length > 20 ? `${normalized.slice(0, 20)}...` : normalized;
 }
 
-function healthItems(overview: OverviewResult | null) {
-  return [
-    {
-      title: t("Codex 应用"),
-      status: overview?.codex_app.status ?? "not_checked",
-      ok: overview?.codex_app.status === "found",
-      detail: overview?.codex_app.path || t("尚未检查 Codex 应用路径。"),
-    },
-    {
-      title: t("静默启动入口"),
-      status: overview?.silent_shortcut.status ?? "not_checked",
-      ok: overview?.silent_shortcut.status === "installed",
-      detail: overview?.silent_shortcut.path || t("缺少 Codex++ 静默启动快捷方式时可在安装维护页修复。"),
-    },
-    {
-      title: t("管理工具入口"),
-      status: overview?.management_shortcut.status ?? "not_checked",
-      ok: overview?.management_shortcut.status === "installed",
-      detail: overview?.management_shortcut.path || t("缺少管理工具快捷方式时可在安装维护页修复。"),
-    },
-  ];
-}
-
-function normalizeSettings(settings: BackendSettings): BackendSettings {
-  const backendAggregates = new Map(
-    (settings.aggregateRelayProfiles ?? []).map((aggregate) => [aggregate.id, aggregate] as const),
-  );
-  const splitCommon = splitContextConfigText(settings.relayCommonConfigContents || "");
-  const relayCommonConfigContents = splitCommon.common;
-  const relayContextConfigContents = joinTomlSectionsRootFirst([
-    settings.relayContextConfigContents || "",
-    splitCommon.context,
-  ]);
-  const defaultContextSelection = contextSelectionForAllEntries({
-    ...settings,
-    relayCommonConfigContents,
-    relayContextConfigContents,
-  });
-  const profiles =
-    settings.relayProfiles?.length
-      ? settings.relayProfiles.map((profile) =>
-          normalizeRelayProfile(hydrateAggregateRelayProfile(profile, backendAggregates.get(profile.id)), defaultContextSelection),
-        )
-      : [
-          {
-            id: settings.activeRelayId || "default",
-            name: t("默认中转"),
-            model: "",
-            baseUrl: settings.relayBaseUrl || defaultSettings.relayBaseUrl,
-            upstreamBaseUrl: settings.relayBaseUrl || defaultSettings.relayBaseUrl,
-            apiKey: settings.relayApiKey || "",
-            protocol: "responses" as RelayProtocol,
-            relayMode: "official" as RelayMode,
-            sessionProvider: "custom" as RelaySessionProvider,
-            officialMixApiKey: false,
-            hideOfficialUsageAlert: false,
-            testModel: "",
-            configContents: "",
-            authContents: "",
-            useCommonConfig: true,
-            contextSelection: defaultContextSelection,
-            contextSelectionInitialized: true,
-            contextWindow: "",
-            autoCompactLimit: "",
-            modelList: "",
-            modelWindows: "",
-            modelAutoCompact: "",
-            modelMetadata: "",
-            modelVlm: "",
-            vlmApiKey: "",
-            vlmModel: "",
-            vlmBaseUrl: "",
-            userAgent: "",
-            sub2apiEnabled: false,
-            sub2apiMultiplier: "",
-          },
-        ];
-  const activeRelayId = profiles.some((profile) => profile.id === settings.activeRelayId)
-    ? settings.activeRelayId
-    : profiles[0]?.id || "default";
-  return syncLegacyRelayFields({
-    ...defaultSettings,
-    ...settings,
-    relayProfilesEnabled: settings.relayProfilesEnabled !== false,
-    codexAppImageOverlayOpacity: clampNumber(settings.codexAppImageOverlayOpacity || 35, 1, 100),
-    codexAppImageOverlayFitMode: normalizeImageOverlayFitMode(settings.codexAppImageOverlayFitMode),
-    codexAppDreamSkinPaused: settings.codexAppDreamSkinPaused === true,
-    codexAppDreamSkinThemeConfig: normalizeDreamSkinTheme(settings.codexAppDreamSkinThemeConfig),
-    codexAppDreamSkinImagePath: (settings.codexAppDreamSkinImagePath || "").trim(),
-    codexAppStepwiseProtocol: normalizeStepwiseProtocol(settings.codexAppStepwiseProtocol),
-    codexAppStepwiseGenerationMode: normalizeStepwiseGenerationMode(settings.codexAppStepwiseGenerationMode),
-    codexAppStepwiseMaxItems: clampNumber(settings.codexAppStepwiseMaxItems ?? 4, 0, 6),
-    codexAppStepwiseMaxInputChars: clampNumber(settings.codexAppStepwiseMaxInputChars || 6000, 1000, 24000),
-    codexAppStepwiseMaxOutputTokens: clampNumber(settings.codexAppStepwiseMaxOutputTokens || 500, 100, 4000),
-    codexAppStepwiseTimeoutMs: clampNumber(settings.codexAppStepwiseTimeoutMs || 8000, 1000, 60000),
-    relayCommonConfigContents,
-    relayContextConfigContents,
-    relayProfiles: profiles,
-    activeRelayId,
-  });
-}
-
-function normalizeStepwiseProtocol(value: StepwiseProtocol | undefined): StepwiseProtocol {
-  return value === "auto"
-    || value === "responses"
-    || value === "anthropic_messages"
-    ? value
-    : "chat_completions";
-}
-
 function backendSettingsEqual(left: BackendSettings, right: BackendSettings): boolean {
-  return JSON.stringify(normalizeSettings(left)) === JSON.stringify(normalizeSettings(right));
-}
-
-function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, Math.round(value)));
-}
-
-function normalizeStepwiseGenerationMode(value: StepwiseGenerationMode | undefined): StepwiseGenerationMode {
-  return value === "manual" ? "manual" : "auto";
+  const { revision: _leftRevision, ...leftValues } = normalizeSettings(left);
+  const { revision: _rightRevision, ...rightValues } = normalizeSettings(right);
+  return JSON.stringify(leftValues) === JSON.stringify(rightValues);
 }
 
 function parsePort(value: string, fallback: number): number {
   const parsed = Number.parseInt(value, 10);
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : fallback;
-}
-
-function normalizeImageOverlayFitMode(value: string | undefined): ImageOverlayFitMode {
-  return value === "fill" || value === "fit" || value === "stretch" || value === "tile" || value === "center"
-    ? value
-    : "fit";
-}
-
-function codexExtraArgsToInput(args: string[] | undefined) {
-  return (args ?? []).join("\n");
-}
-
-function inputToCodexExtraArgs(value: string) {
-  return value === "" ? [] : value.split(/\r?\n/);
-}
-
-function normalizeRelayProfile(profile: RelayProfile, defaultContextSelection = emptyContextSelection()): RelayProfile {
-  const legacyMixedApi = profile.relayMode === "mixedApi";
-  if (profile.relayMode === "aggregate" || profile.aggregate) {
-    return normalizeAggregateRelayProfile(
-      {
-        ...profile,
-        model: profile.model || "",
-        baseUrl: "",
-        upstreamBaseUrl: "",
-        apiKey: "",
-        protocol: "responses",
-        relayMode: "aggregate",
-        sessionProvider: normalizeRelaySessionProvider(profile.sessionProvider),
-        officialMixApiKey: false,
-        hideOfficialUsageAlert: false,
-        testModel: profile.testModel || "",
-        configContents: "",
-        authContents: "",
-        useCommonConfig: profile.useCommonConfig !== false,
-        contextSelection: profile.contextSelectionInitialized
-          ? normalizeContextSelection(profile.contextSelection)
-          : normalizeContextSelection(undefined, defaultContextSelection),
-        contextSelectionInitialized: true,
-        contextWindow: "",
-        autoCompactLimit: "",
-        modelList: "",
-        modelWindows: "",
-        modelAutoCompact: "",
-        modelMetadata: "",
-        modelRoutes: [],
-        sub2apiEnabled: false,
-        sub2apiMultiplier: "",
-      },
-      null,
-    );
-  }
-  const relayMode = normalizeRelayMode(profile.relayMode);
-  const officialMixApiKey = profile.officialMixApiKey === true || legacyMixedApi;
-  let normalized: RelayProfile = {
-    ...profile,
-    model: profile.model || "",
-    baseUrl: profile.baseUrl || defaultSettings.relayBaseUrl,
-    upstreamBaseUrl: profile.upstreamBaseUrl || profile.baseUrl || "",
-    apiKey: profile.apiKey || "",
-    protocol: profile.protocol === "chatCompletions" ? "chatCompletions" : "responses",
-    relayMode,
-    sessionProvider: relaySessionProvider(profile),
-    officialMixApiKey,
-    hideOfficialUsageAlert: profile.hideOfficialUsageAlert === true,
-    testModel: profile.testModel || "",
-    configContents: relayMode === "official" && !officialMixApiKey ? "" : profile.configContents || "",
-    authContents: relayMode === "official" && !officialMixApiKey ? buildOfficialRelayAuthJson(profile.authContents || "") : profile.authContents || "",
-    useCommonConfig: profile.useCommonConfig !== false,
-    contextSelection: profile.contextSelectionInitialized
-      ? normalizeContextSelection(profile.contextSelection)
-      : normalizeContextSelection(undefined, defaultContextSelection),
-    contextSelectionInitialized: true,
-    contextWindow: profile.contextWindow || "",
-    autoCompactLimit: profile.autoCompactLimit || "",
-    modelList: profile.modelList || "",
-    modelWindows: profile.modelWindows || "",
-    modelAutoCompact: profile.modelAutoCompact || "",
-    modelMetadata: profile.modelMetadata || "",
-    modelRoutes: relayMode === "official" && !officialMixApiKey ? [] : normalizeRelayModelRoutes(profile.modelRoutes),
-    userAgent: profile.userAgent || "",
-    sub2apiEnabled: profile.sub2apiEnabled === true,
-    sub2apiMultiplier: profile.sub2apiEnabled === true ? profile.sub2apiMultiplier || "" : "",
-    aggregate: null,
-  };
-  return relayProfileUsesLiveFiles(normalized) ? deriveRelayProfileFromFiles(normalized) : normalized;
-}
-
-function hydrateAggregateRelayProfile(profile: RelayProfile, aggregate: AggregateRelayProfile | undefined): RelayProfile {
-  if (!aggregate) return profile;
-  return {
-    ...profile,
-    name: profile.name || aggregate.name,
-    relayMode: "aggregate",
-    sessionProvider: normalizeRelaySessionProvider(aggregate.sessionProvider),
-    aggregate: {
-      strategy: aggregate.strategy,
-      members: aggregate.members.map((member) => ({
-        profileId: member.relayId,
-        weight: clampAggregateWeight(member.weight),
-      })),
-      routes: normalizeAggregateRoutes(aggregate.routes ?? []),
-    },
-  };
-}
-
-function activeRelayProfile(settings: BackendSettings): RelayProfile {
-  return (
-    settings.relayProfiles.find((profile) => profile.id === settings.activeRelayId) ||
-    settings.relayProfiles[0] ||
-    defaultSettings.relayProfiles[0]
-  );
-}
-
-function relayProtocolLabel(protocol: RelayProtocol): string {
-  return protocol === "chatCompletions" ? t("Chat Completions 转 Responses") : "Responses API";
-}
-
-function ccsProviderSummary(result: CcsProvidersResult | null): string {
-  if (!result) return t("读取 ~/.cc-switch/cc-switch.db");
-  if (!isSuccessStatus(result.status)) return result.message || t("读取 cc-switch 供应商失败。");
-  const count = result.providers.length;
-  return count ? tf("发现 {0} 个 Codex 供应商", [count]) : t("未发现可导入供应商");
-}
-
-function normalizeRelayMode(mode: RelayMode | undefined): RelayMode {
-  if (mode === "aggregate") return mode;
-  if (mode === "pureApi") return mode;
-  return "official";
-}
-
-function normalizeRelaySessionProvider(value: string | undefined): RelaySessionProvider {
-  return value === "openai" ? "openai" : "custom";
-}
-
-function relaySessionProviderFromConfig(contents: string): RelaySessionProvider {
-  return normalizeRelaySessionProvider(rootTomlStringValue(contents, "model_provider"));
-}
-
-function relaySessionProvider(profile: Pick<RelayProfile, "configContents" | "sessionProvider">): RelaySessionProvider {
-  const fromConfig = relaySessionProviderFromConfig(profile.configContents);
-  return fromConfig === "openai" || profile.sessionProvider === "openai" ? "openai" : "custom";
-}
-
-function normalizeContextSelection(
-  selection?: Partial<RelayContextSelection>,
-  fallback: RelayContextSelection = emptyContextSelection(),
-): RelayContextSelection {
-  if (!selection) {
-    return {
-      mcpServers: [...fallback.mcpServers],
-      skills: [...fallback.skills],
-      plugins: [...fallback.plugins],
-    };
-  }
-  return {
-    mcpServers: Array.isArray(selection?.mcpServers) ? selection.mcpServers.map(String) : [],
-    skills: Array.isArray(selection?.skills) ? selection.skills.map(String) : [],
-    plugins: Array.isArray(selection?.plugins) ? selection.plugins.map(String) : [],
-  };
-}
-
-function relayModeLabel(mode: RelayMode): string {
-  if (mode === "aggregate") return t("聚合供应商");
-  if (mode === "pureApi") return t("纯 API");
-  return t("官方登录");
-}
-
-function providerImportWireApiLabel(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "chat" || normalized === "chat_completions" || normalized === "chat-completions") {
-    return "Chat Completions";
-  }
-  return "Responses";
-}
-
-function providerImportRelayModeLabel(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "official") return t("官方登录");
-  if (normalized === "mixedapi" || normalized === "mixed-api" || normalized === "mixed_api") return t("混入 API");
-  if (normalized === "aggregate") return t("聚合供应商");
-  return t("纯 API");
-}
-
-function maskSecret(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return t("未填写");
-  if (trimmed.length <= 10) return `${trimmed.slice(0, 2)}…${trimmed.slice(-2)}`;
-  return `${trimmed.slice(0, 6)}…${trimmed.slice(-4)}`;
-}
-
-function relayProfileConfigBrief(profile: RelayProfile): string {
-  if (isAggregateRelayProfile(profile)) {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-    return tf("{0} · {1} 个成员", [aggregateStrategyLabel(aggregate.strategy), aggregate.members.length]);
-  }
-  if (profile.relayMode === "official") return profile.officialMixApiKey ? t("混入 API Key") : t("不写 API 文件");
-  return profile.baseUrl || t("未填写 URL");
-}
-
-function relaySub2ApiMultiplierLabel(profile: RelayProfile): string {
-  const multiplier = profile.sub2apiMultiplier.trim();
-  return multiplier ? tf("Sub2API 倍率 {0}x", [multiplier]) : t("Sub2API 倍率未获取");
-}
-
-function formatMultiplierValue(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return "";
-  let text = value.toFixed(4);
-  while (text.includes(".") && text.endsWith("0")) text = text.slice(0, -1);
-  return text.endsWith(".") ? text.slice(0, -1) : text;
-}
-
-function relayProfileModeHelp(profile: RelayProfile): string {
-  if (isAggregateRelayProfile(profile)) {
-    return t("聚合供应商只保存成员和策略配置，成员来自已有 API 供应商；切为当前后会通过本地协议代理轮转请求。");
-  }
-  if (profile.relayMode === "official") {
-    if (profile.officialMixApiKey) {
-      return t("此供应商会保留官方登录模式，并把请求混入当前 API Key；Codex增强仍使用兼容模式。");
-    }
-    return t("此供应商会切回官方登录模式，使用 ChatGPT 官方账号，不写入 API Key。");
-  }
-  if (profile.relayMode === "pureApi") {
-    return t("此供应商会同时写入 config.toml 和 auth.json；API Key 也会注入到 provider bearer token。");
-  }
-  return t("此供应商会保留官方登录模式，并把请求混入当前 API Key；Codex增强仍使用兼容模式。");
-}
-
-function relayProfileReadinessText(profile: RelayProfile, relay: RelayResult | null): string {
-  if (isAggregateRelayProfile(profile)) {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-    return tf("聚合供应商已配置为{0}，包含 {1} 个成员；真实对话会走本地代理轮转。", [aggregateStrategyLabel(aggregate.strategy), aggregate.members.length]);
-  }
-  if (profile.relayMode === "official") {
-    if (profile.officialMixApiKey) {
-      const hasApiFields = profile.baseUrl.trim() && profile.apiKey.trim();
-      if (!relay?.authenticated && !hasApiFields) return t("当前未登录官方账号，也未配置混入 API 的 Base URL / Key。");
-      if (!relay?.authenticated) return t("当前未登录官方账号；官方登录混入 API Key 需要先登录官方账号。");
-      if (!hasApiFields) return t("当前还没有填写混入 API 的 Base URL / Key。");
-      return tf("官方登录已就绪：{0}，会混入当前 API Key。", [relay.accountLabel || t("已登录")]);
-    }
-    return relay?.authenticated
-      ? tf("官方账号已登录：{0}。", [relay.accountLabel || relay.authSource || t("已检测")])
-      : t("当前未登录官方账号；切到官方登录模式后仍需要先在 Codex/ChatGPT 登录。");
-  }
-  const hasFiles = profile.configContents.trim() && profile.authContents.trim();
-  if (!hasFiles) return t("当前供应商还没有完整 config.toml / API Key 存档。");
-  if (relay && !relay.configured) return t("纯 API 配置未完整写入：请检查此供应商是否有 OPENAI_API_KEY，且 config.toml 是否包含 model_provider / provider / base_url。");
-  return t("纯 API 就绪：会同时写入 config.toml 和 auth.json。");
 }
 
 function relayProfileSwitchCommand(profile: RelayProfile): "clear_relay_injection" | "apply_relay_injection" | "apply_pure_api_injection" {
@@ -10406,946 +4646,42 @@ function relayProfileSwitchCommand(profile: RelayProfile): "clear_relay_injectio
   return profile.officialMixApiKey ? "apply_relay_injection" : "clear_relay_injection";
 }
 
-function withGeneratedRelayFiles(profile: RelayProfile): RelayProfile {
-  if (isAggregateRelayProfile(profile)) {
-    return { ...profile, configContents: "", authContents: "", aggregate: normalizeAggregateConfig(profile.aggregate, []) };
-  }
-  if (profile.relayMode === "official") {
-    return {
-      ...profile,
-      configContents: profile.officialMixApiKey
-        ? buildRelayConfigToml(profile, { includeBearerToken: true, requiresOpenAiAuth: true })
-        : "",
-      authContents: profile.authContents || "",
-    };
-  }
-  return {
-    ...profile,
-    configContents: buildRelayConfigToml(profile, { includeBearerToken: false, requiresOpenAiAuth: true }),
-    authContents: buildRelayAuthJson(profile),
-  };
-}
-
-function buildRelayConfigToml(
-  profile: Pick<RelayProfile, "model" | "baseUrl" | "upstreamBaseUrl" | "apiKey" | "protocol" | "sessionProvider">,
-  options: { includeBearerToken: boolean; requiresOpenAiAuth?: boolean },
-): string {
-  const baseUrl = profile.protocol === "chatCompletions" ? PROTOCOL_PROXY_BASE_URL : profile.baseUrl.trim();
-  const apiKey = profile.apiKey.trim();
-  const sessionProvider = normalizeRelaySessionProvider(profile.sessionProvider);
-  const rootLines = [
-    profile.model.trim() ? `model = "${tomlString(profile.model.trim())}"` : null,
-    `model_provider = "${sessionProvider}"`,
-    sessionProvider === "openai" ? `openai_base_url = "${PROTOCOL_PROXY_BASE_URL}"` : null,
-    "",
-  ].filter((line): line is string => line !== null);
-  const requiresOpenAiAuthLine = options.requiresOpenAiAuth === undefined
-    ? null
-    : `requires_openai_auth = ${options.requiresOpenAiAuth ? "true" : "false"}`;
-  return [
-    ...rootLines,
-    "[model_providers.custom]",
-    'name = "custom"',
-    'wire_api = "responses"',
-    requiresOpenAiAuthLine,
-    `base_url = "${tomlString(baseUrl)}"`,
-    options.includeBearerToken && apiKey ? `experimental_bearer_token = "${tomlString(apiKey)}"` : null,
-    "",
-  ].filter((line): line is string => line !== null).join("\n");
-}
-
-function buildRelayAuthJson(profile: Pick<RelayProfile, "apiKey">): string {
-  return `${JSON.stringify({ OPENAI_API_KEY: profile.apiKey.trim() }, null, 2)}\n`;
-}
-
-function buildOfficialRelayAuthJson(contents: string): string {
-  const trimmed = contents.trim();
-  if (!trimmed) return "";
-  try {
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
-    delete parsed.OPENAI_API_KEY;
-    return `${JSON.stringify(parsed, null, 2)}\n`;
-  } catch {
-    return "";
-  }
-}
-
-function deriveRelayProfileFromFiles(profile: RelayProfile): RelayProfile {
-  if (isAggregateRelayProfile(profile)) {
-    return normalizeAggregateRelayProfile(profile, null);
-  }
-  const configContents = profile.configContents || "";
-  const authContents = profile.relayMode === "official" ? buildOfficialRelayAuthJson(profile.authContents || "") : profile.authContents || "";
-  const configBaseUrl = codexBaseUrlFromConfig(configContents);
-  const chatUpstreamBaseUrl = rootTomlStringValue(configContents, CHAT_UPSTREAM_BASE_URL_KEY);
-  const isProxyConfig = configBaseUrl === PROTOCOL_PROXY_BASE_URL;
-  const upstreamBaseUrl = profile.upstreamBaseUrl || chatUpstreamBaseUrl || (configBaseUrl && !isProxyConfig ? configBaseUrl : profile.baseUrl || "");
-  const configApiKey = codexExperimentalBearerTokenFromConfig(configContents);
-  const configModel = codexModelFromConfig(configContents);
-  // 如果用户输入了带后缀的模型名，优先保留在界面的「配置模型」字段中；
-  // config.toml 里实际写的是剥离后缀的 slug（由 applyRelayProfilePatchToFiles 处理）。
-  const model = /\[.+\]$/.test(profile.model.trim()) ? profile.model.trim() : configModel;
-  return {
-    ...profile,
-    model,
-    sessionProvider: relaySessionProviderFromConfig(configContents),
-    baseUrl: upstreamBaseUrl,
-    upstreamBaseUrl,
-    apiKey: profile.relayMode === "official"
-      ? configApiKey || profile.apiKey || ""
-      : codexApiKeyFromAuth(authContents) || configApiKey || "",
-    contextWindow: codexTopLevelIntFromConfig(configContents, "model_context_window"),
-    autoCompactLimit: codexTopLevelIntFromConfig(configContents, "model_auto_compact_token_limit"),
-    configContents,
-    authContents,
-  };
-}
-
-function applyRelayProfilePatchToFiles(
-  profile: RelayProfile,
-  patch: Partial<RelayProfile>,
-  options: { allowGenerateFiles?: boolean } = {},
-): RelayProfile {
-  let next: RelayProfile = { ...profile, ...patch };
-  if (isAggregateRelayProfile(next)) {
-    return normalizeAggregateRelayProfile(next, null);
-  }
-  const shouldHaveFiles =
-    next.relayMode !== "official" || next.officialMixApiKey || next.configContents.trim() || next.authContents.trim();
-  const needsAuthFile = next.relayMode === "pureApi";
-  if (options.allowGenerateFiles && shouldHaveFiles && (!next.configContents.trim() || (needsAuthFile && !next.authContents.trim()))) {
-    next = withGeneratedRelayFiles(next);
-  }
-
-  if ("sessionProvider" in patch) {
-    const sessionProvider = normalizeRelaySessionProvider(patch.sessionProvider);
-    next.sessionProvider = sessionProvider;
-    next.configContents = setRootTomlStringKey(next.configContents, "model_provider", sessionProvider);
-    next.configContents = setManagedOpenAiBaseUrl(next.configContents, sessionProvider === "openai");
-  }
-
-  if ("model" in patch) {
-    // 模型后缀（如 [1M]）仅供 CodexPlusPlus 内部使用，写入 config.toml 前需剥离，
-    // 否则 codex 会按带后缀的字符串去匹配 catalog slug，导致窗口回退到默认值。
-    const { slug } = parseModelSuffix(patch.model || "");
-    next.configContents = setRootTomlStringKey(next.configContents, "model", slug);
-  }
-  if ("apiKey" in patch) {
-    if (next.relayMode === "pureApi") {
-      next.authContents = setAuthOpenAiApiKey(next.authContents, patch.apiKey || "");
-      next.configContents = removeCodexExperimentalBearerToken(next.configContents);
-    } else {
-      next.configContents = setCodexExperimentalBearerToken(next.configContents, patch.apiKey || "");
-    }
-  }
-  if ("baseUrl" in patch) {
-    next.upstreamBaseUrl = patch.baseUrl || "";
-  }
-  if ("upstreamBaseUrl" in patch) {
-    next.baseUrl = patch.upstreamBaseUrl || "";
-  }
-  if ("baseUrl" in patch || "upstreamBaseUrl" in patch || "protocol" in patch || "modelRoutes" in patch) {
-    const baseUrlForConfig = next.protocol === "chatCompletions" || normalizeRelayModelRoutes(next.modelRoutes).length > 0
-      ? PROTOCOL_PROXY_BASE_URL
-      : next.upstreamBaseUrl || next.baseUrl;
-    next.configContents = setCodexProviderStringKey(next.configContents, "base_url", baseUrlForConfig, {
-      requiresOpenAiAuth: next.relayMode !== "pureApi",
-    });
-    next.configContents = removeRootTomlKey(next.configContents, CHAT_UPSTREAM_BASE_URL_KEY);
-  }
-  if ("contextWindow" in patch) {
-    next.configContents = setRootTomlIntKey(next.configContents, "model_context_window", patch.contextWindow || "");
-  }
-  if ("autoCompactLimit" in patch) {
-    next.configContents = setRootTomlIntKey(
-      next.configContents,
-      "model_auto_compact_token_limit",
-      patch.autoCompactLimit || "",
-    );
-  }
-  if ("relayMode" in patch || "officialMixApiKey" in patch) {
-    if (next.relayMode === "official" && !next.officialMixApiKey) {
-      next.configContents = "";
-      next.authContents = buildOfficialRelayAuthJson(next.authContents);
-    } else if (options.allowGenerateFiles && (!next.configContents.trim() || (next.relayMode === "pureApi" && !next.authContents.trim()))) {
-      next = withGeneratedRelayFiles(next);
-    }
-  }
-  return deriveRelayProfileFromFiles(next);
-}
-
-function codexModelFromConfig(contents: string): string {
-  for (const line of contents.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    if (trimmed.startsWith("[")) break;
-    const match = /^model\s*=\s*(["'])(.*)\1\s*$/.exec(trimmed);
-    if (match) return match[2].replace(/\\(["'\\])/g, "$1");
-  }
-  return "";
-}
-
-/// 解析模型后缀语法，如 deepseek-v4-flash[1M] -> { slug: "deepseek-v4-flash", window: 1000000 }
-/// 非法或没有后缀时返回原串作为 slug。
-function parseModelSuffix(raw: string): { slug: string; window?: number } {
-  const trimmed = raw.trim();
-  const match = /^(.*?)\[(\d+(?:[KkMm])?)\]$/.exec(trimmed);
-  if (!match) return { slug: trimmed };
-  const inner = match[2];
-  const numPart = inner.replace(/[KkMm]$/, "");
-  const multiplier = inner.endsWith("K") || inner.endsWith("k") ? 1_000
-    : inner.endsWith("M") || inner.endsWith("m") ? 1_000_000
-    : 1;
-  const window = Number.parseInt(numPart, 10) * multiplier;
-  if (!Number.isFinite(window) || window <= 0) return { slug: trimmed };
-  return { slug: match[1].trim(), window };
-}
-
-function codexBaseUrlFromConfig(contents: string): string {
-  return codexProviderStringFromConfig(contents, "base_url");
-}
-
-function codexExperimentalBearerTokenFromConfig(contents: string): string {
-  return codexProviderStringFromConfig(contents, "experimental_bearer_token");
-}
-
-function codexProviderStringFromConfig(contents: string, key: string): string {
-  const provider = rootTomlStringValue(contents, "model_provider");
-  const targetSection = provider ? `model_providers.${provider}` : "";
-  const lines = contents.split(/\r?\n/);
-  let currentSection = "";
-  const matches: string[] = [];
-  const providerMatches: string[] = [];
-
-  for (const line of lines) {
-    const section = tomlSectionName(line);
-    if (section !== null) {
-      currentSection = section;
-      continue;
-    }
-    const value = tomlStringAssignmentValue(line, key);
-    if (value === null) continue;
-    if (targetSection && currentSection === targetSection) return value;
-    if (currentSection.startsWith("model_providers.")) providerMatches.push(value);
-    else matches.push(value);
-  }
-
-  if (matches.length === 1) return matches[0];
-  return providerMatches.length === 1 ? providerMatches[0] : "";
-}
-
-function codexApiKeyFromAuth(contents: string): string {
-  try {
-    const parsed = JSON.parse(contents || "{}") as { OPENAI_API_KEY?: unknown };
-    return typeof parsed.OPENAI_API_KEY === "string" ? parsed.OPENAI_API_KEY : "";
-  } catch {
-    return "";
-  }
-}
-
-function codexTopLevelIntFromConfig(contents: string, key: string): string {
-  const topLevel = splitTomlRootAndTables(contents).root;
-  const pattern = new RegExp(`^\\s*${key}\\s*=\\s*(\\d+)\\s*(?:#.*)?$`);
-  for (const line of topLevel.split(/\r?\n/)) {
-    const match = pattern.exec(line);
-    if (match) return match[1];
-  }
-  return "";
-}
-
-function rootTomlStringValue(contents: string, key: string): string {
-  const topLevel = splitTomlRootAndTables(contents).root;
-  for (const line of topLevel.split(/\r?\n/)) {
-    const value = tomlStringAssignmentValue(line, key);
-    if (value !== null) return value;
-  }
-  return "";
-}
-
-function tomlSectionName(line: string): string | null {
-  const match = /^\s*\[([^\]]+)\]\s*$/.exec(line);
-  return match ? match[1].trim() : null;
-}
-
-function tomlStringAssignmentValue(line: string, key: string): string | null {
-  const match = new RegExp(`^\\s*${key}\\s*=\\s*([\"'])(.*)\\1\\s*(?:#.*)?$`).exec(line.trim());
-  if (!match) return null;
-  return match[2].replace(/\\(["'\\])/g, "$1");
-}
-
-function setAuthOpenAiApiKey(contents: string, apiKey: string): string {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const value = JSON.parse(contents || "{}");
-    if (value && typeof value === "object" && !Array.isArray(value)) parsed = value as Record<string, unknown>;
-  } catch {
-    parsed = {};
-  }
-  parsed.OPENAI_API_KEY = apiKey.trim();
-  return `${JSON.stringify(parsed, null, 2)}\n`;
-}
-
-function setRootTomlStringKey(contents: string, key: string, value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return removeRootTomlKey(contents, key);
-  return setRootTomlLine(contents, key, `${key} = "${tomlString(trimmed)}"`);
-}
-
-function setManagedOpenAiBaseUrl(contents: string, enabled: boolean): string {
-  const current = rootTomlStringValue(contents, "openai_base_url");
-  if (enabled) {
-    return !current || current === PROTOCOL_PROXY_BASE_URL
-      ? setRootTomlStringKey(contents, "openai_base_url", PROTOCOL_PROXY_BASE_URL)
-      : contents;
-  }
-  return current === PROTOCOL_PROXY_BASE_URL ? removeRootTomlKey(contents, "openai_base_url") : contents;
-}
-
-function setRootTomlIntKey(contents: string, key: string, value: string): string {
-  const trimmed = value.replace(/[^\d]/g, "");
-  if (!trimmed) return removeRootTomlKey(contents, key);
-  return setRootTomlLine(contents, key, `${key} = ${trimmed}`);
-}
-
-function setRootTomlLine(contents: string, key: string, lineText: string): string {
-  const lines = contents.split(/\r?\n/);
-  const firstTable = lines.findIndex((line) => /^\s*\[[^\]]+\]\s*$/.test(line));
-  const rootEnd = firstTable >= 0 ? firstTable : lines.length;
-  for (let index = 0; index < rootEnd; index += 1) {
-    if (new RegExp(`^\\s*${key}\\s*=`).test(lines[index])) {
-      lines[index] = lineText;
-      return ensureTrailingNewline(lines.join("\n").trimEnd());
-    }
-  }
-  const insertAt = key === "model" ? 0 : rootEnd;
-  lines.splice(insertAt, 0, lineText);
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function codexRequiresOpenAiAuthFromConfig(contents: string): boolean {
-  const provider = rootTomlStringValue(contents, "model_provider");
-  const targetSection = provider ? `model_providers.${provider}` : "";
-  const lines = contents.split(/\r?\n/);
-  let currentSection = "";
-  let sawProviderSection = false;
-
-  for (const line of lines) {
-    const section = tomlSectionName(line);
-    if (section !== null) {
-      currentSection = section;
-      if (section.startsWith("model_providers.")) sawProviderSection = true;
-      continue;
-    }
-    const match = /^\s*requires_openai_auth\s*=\s*(true|false)\s*(?:#.*)?$/i.exec(line);
-    if (!match || !currentSection.startsWith("model_providers.")) continue;
-    if (targetSection) {
-      if (currentSection === targetSection) return match[1].toLowerCase() === "true";
-      continue;
-    }
-    if (match[1].toLowerCase() === "true") return true;
-  }
-
-  return !sawProviderSection && /^\s*requires_openai_auth\s*=\s*true\s*(?:#.*)?$/im.test(contents);
-}
-
-function setCodexProviderStringKey(
-  contents: string,
-  key: string,
-  value: string,
-  options: { requiresOpenAiAuth?: boolean } = {},
-): string {
-  const sessionProvider = rootTomlStringValue(contents, "model_provider") || "custom";
-  const provider = sessionProvider === "openai" ? "custom" : sessionProvider;
-  let next = contents;
-  if (!rootTomlStringValue(next, "model_provider")) {
-    next = setRootTomlStringKey(next, "model_provider", sessionProvider);
-  }
-  next = ensureCodexProviderDefaults(next, provider, { requiresOpenAiAuth: options.requiresOpenAiAuth !== false });
-  return setTomlSectionStringKey(next, `model_providers.${provider}`, key, value);
-}
-
-function setCodexExperimentalBearerToken(contents: string, apiKey: string): string {
-  const trimmed = apiKey.trim();
-  return trimmed
-    ? setCodexProviderStringKey(contents, "experimental_bearer_token", trimmed)
-    : removeCodexExperimentalBearerToken(contents);
-}
-
-function removeCodexExperimentalBearerToken(contents: string): string {
-  const sessionProvider = rootTomlStringValue(contents, "model_provider") || "custom";
-  const provider = sessionProvider === "openai" ? "custom" : sessionProvider;
-  return removeTomlSectionKey(contents, `model_providers.${provider}`, "experimental_bearer_token");
-}
-
-function ensureCodexProviderDefaults(
-  contents: string,
-  provider: string,
-  options: { requiresOpenAiAuth?: boolean } = {},
-): string {
-  let next = contents;
-  const section = `model_providers.${provider}`;
-  next = setTomlSectionStringKey(next, section, "name", provider);
-  next = setTomlSectionStringKey(next, section, "wire_api", "responses");
-  return options.requiresOpenAiAuth === false ? next : setTomlSectionBoolKey(next, section, "requires_openai_auth", true);
-}
-
-function setTomlSectionBoolKey(contents: string, sectionName: string, key: string, value: boolean): string {
-  return setTomlSectionRawKey(contents, sectionName, key, value ? "true" : "false");
-}
-
-function setTomlSectionStringKey(contents: string, sectionName: string, key: string, value: string): string {
-  return setTomlSectionRawKey(contents, sectionName, key, `"${tomlString(value.trim())}"`);
-}
-
-function setTomlSectionRawKey(contents: string, sectionName: string, key: string, value: string): string {
-  const lines = contents.split(/\r?\n/);
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let index = 0; index < lines.length; index += 1) {
-    const section = tomlSectionName(lines[index]);
-    if (section === null) continue;
-    if (sectionStart >= 0) {
-      sectionEnd = index;
-      break;
-    }
-    if (section === sectionName) sectionStart = index;
-  }
-  if (sectionStart < 0) {
-    const prefix = ensureTrailingNewline(lines.join("\n").trimEnd()).trimEnd();
-    return joinTomlSections([prefix, `[${sectionName}]\n${key} = ${value}`]);
-  }
-  const replacement = `${key} = ${value}`;
-  for (let index = sectionStart + 1; index < sectionEnd; index += 1) {
-    if (new RegExp(`^\\s*${key}\\s*=`).test(lines[index])) {
-      lines[index] = replacement;
-      return ensureTrailingNewline(lines.join("\n").trimEnd());
-    }
-  }
-  let insertAt = sectionEnd;
-  while (insertAt > sectionStart + 1 && lines[insertAt - 1].trim() === "") insertAt -= 1;
-  lines.splice(insertAt, 0, replacement);
-  return ensureTrailingNewline(lines.join("\n").trimEnd());
-}
-
-function removeTomlSectionKey(contents: string, sectionName: string, key: string): string {
-  const lines = contents.split(/\r?\n/);
-  let sectionStart = -1;
-  let sectionEnd = lines.length;
-  for (let index = 0; index < lines.length; index += 1) {
-    const section = tomlSectionName(lines[index]);
-    if (section === null) continue;
-    if (sectionStart >= 0) {
-      sectionEnd = index;
-      break;
-    }
-    if (section === sectionName) sectionStart = index;
-  }
-  if (sectionStart < 0) return contents;
-  const next = lines.filter((line, index) => {
-    if (index <= sectionStart || index >= sectionEnd) return true;
-    return !new RegExp(`^\\s*${key}\\s*=`).test(line);
-  });
-  return ensureTrailingNewline(next.join("\n").trimEnd());
-}
-
-function relayProfileSwitchValidation(profile: RelayProfile, settings: BackendSettings | null = null): string | null {
-  const sessionProviderError = relaySessionProviderValidation(profile);
-  if (sessionProviderError) return sessionProviderError;
-  if (isAggregateRelayProfile(profile)) {
-    return aggregateRelayProfileValidation(profile);
-  }
-  const modelRouteError = relayModelRoutesValidation(profile, settings);
-  if (modelRouteError) return modelRouteError;
-  if (profile.relayMode === "official" && !profile.officialMixApiKey) return null;
-  if (!profile.configContents.trim()) {
-    return tf("供应商「{0}」缺少独立 config.toml，已停止切换，避免继续显示上一套配置文件。请先在该供应商详情里保存 config.toml。", [profile.name || profile.id]);
-  }
-  if (profile.relayMode !== "official" || !authJsonHasOpenAiApiKey(profile.authContents)) return null;
-  return t("官方混合 API 不应在 auth.json 中保存 OPENAI_API_KEY。请清理此供应商的 auth.json 后再切换。");
-}
-
-function relayModelRoutesValidation(profile: RelayProfile, settings: BackendSettings | null): string | null {
-  const issue = findRelayModelRouteIssue([profile], settings?.relayProfiles ?? [profile]);
-  return relayModelRouteIssueMessage(issue);
-}
-
-function relayModelRoutesSettingsValidation(settings: BackendSettings): string | null {
-  return relayModelRouteIssueMessage(
-    findRelayModelRouteIssue(settings.relayProfiles, settings.relayProfiles),
-  );
-}
-
-function relaySettingsValidation(settings: BackendSettings): string | null {
-  for (const profile of settings.relayProfiles) {
-    const sessionProviderError = relaySessionProviderValidation(profile);
-    if (sessionProviderError) return sessionProviderError;
-  }
-  return relayModelRoutesSettingsValidation(settings);
-}
-
-function relaySessionProviderValidation(profile: RelayProfile): string | null {
-  if (relaySessionProvider(profile) === "openai" && profile.protocol !== "responses") {
-    return t("OpenAI 会话身份仅支持 Responses API；Chat Completions 不支持 ChatGPT Remote 的远程压缩。请切换协议或改回 Custom。");
-  }
-  return null;
-}
-
-function relayModelRouteIssueMessage(issue: ReturnType<typeof findRelayModelRouteIssue>): string | null {
-  if (!issue) return null;
-  switch (issue.kind) {
-    case "incomplete":
-      return t("单模型路由需要填写模型名称和目标供应商。");
-    case "duplicate":
-      return tf("模型「{0}」存在重复路由。", [issue.model]);
-    case "self":
-      return tf("模型「{0}」不能路由到当前供应商自身。", [issue.model]);
-    case "missingTarget":
-      return tf("模型「{0}」的目标供应商不存在。", [issue.model]);
-    case "aggregateTarget":
-      return tf("模型「{0}」不能路由到聚合供应商。", [issue.model]);
-    case "targetProtocol":
-      return tf("模型「{0}」的目标供应商必须使用 Responses API。", [issue.model]);
-    case "targetCredentials":
-      return tf("模型「{0}」的目标供应商缺少 Base URL 或 Key。", [issue.model]);
-  }
-}
-
-function relaySettingsWithDraft(
-  settings: BackendSettings,
-  profileId: string,
-  draft: RelayProfile,
-  isNew: boolean,
-): BackendSettings {
-  const normalizedDraft = isAggregateRelayProfile(draft)
-    ? normalizeAggregateRelayProfile(draft, settings)
-    : deriveRelayProfileFromFiles(draft);
-  return isNew
-    ? addRelayProfile(settings, normalizedDraft)
-    : updateRelayProfile(settings, profileId, normalizedDraft);
-}
-
-function relayProfileUsesLiveFiles(profile: RelayProfile): boolean {
-  return profile.relayMode !== "official" || profile.officialMixApiKey;
-}
-
-function authJsonHasOpenAiApiKey(contents: string): boolean {
-  const trimmed = contents.trim();
-  if (!trimmed) return false;
-  try {
-    const value = JSON.parse(trimmed);
-    return !!value && typeof value === "object" && typeof value.OPENAI_API_KEY === "string" && value.OPENAI_API_KEY.trim().length > 0;
-  } catch {
-    return /"OPENAI_API_KEY"\s*:/.test(trimmed);
-  }
-}
-
-function tomlString(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-}
-
-function syncLegacyRelayFields(settings: BackendSettings): BackendSettings {
-  const relayProfiles = settings.relayProfiles.map((profile) =>
-    isAggregateRelayProfile(profile) ? normalizeAggregateRelayProfile(profile, { ...settings, relayProfiles: settings.relayProfiles }) : deriveRelayProfileFromFiles(profile),
-  );
-  const active = activeRelayProfile({ ...settings, relayProfiles });
-  const aggregateRelayProfiles = normalizeAggregateProfilesFromRelayProfiles(relayProfiles);
-  const activeAggregateRelayId = isAggregateRelayProfile(active) ? active.id : "";
-  return {
-    ...settings,
-    relayProfiles,
-    activeRelayId: active.id,
-    relayBaseUrl: isAggregateRelayProfile(active) ? PROTOCOL_PROXY_BASE_URL : active.baseUrl,
-    relayApiKey: active.apiKey,
-    aggregateRelayProfiles,
-    activeAggregateRelayId,
-  };
-}
-
-function normalizeAggregateProfilesFromRelayProfiles(profiles: RelayProfile[]): AggregateRelayProfile[] {
-  const candidates = profiles.filter((profile) => !isAggregateRelayProfile(profile));
-  return profiles.filter(isAggregateRelayProfile).map((profile) => {
-    const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-    const memberIds = new Set(aggregate.members.map((member) => member.profileId));
-    return {
-      id: profile.id,
-      name: profile.name || t("聚合供应商"),
-      sessionProvider: normalizeRelaySessionProvider(profile.sessionProvider),
-      strategy: aggregate.strategy,
-      members: aggregate.members.map((member) => ({
-        relayId: member.profileId,
-        weight: clampAggregateWeight(member.weight),
-      })),
-      routes: normalizeAggregateRoutes(aggregate.routes ?? [], { dropEmptyPattern: true, memberIds }).map((route) => ({
-        pattern: route.pattern,
-        relayId: route.profileId,
-        priority: route.priority,
-      })),
-    };
-  });
-}
-function updateRelayProfile(settings: BackendSettings, id: string, patch: Partial<RelayProfile>): BackendSettings {
-  if (patch.relayMode === "aggregate" || patch.aggregate) {
-    return syncLegacyRelayFields({
-      ...settings,
-      relayProfiles: settings.relayProfiles.map((profile) =>
-        profile.id === id ? normalizeAggregateRelayProfile({ ...profile, ...patch }, settings) : profile,
-      ),
-    });
-  }
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: settings.relayProfiles.map((profile) => {
-      if (profile.id !== id) return profile;
-      return deriveRelayProfileFromFiles({ ...profile, ...patch });
-    }),
-  });
-}
-
-function createRelayProfile(settings: BackendSettings): RelayProfile {
-  const id = `relay-${Date.now().toString(36)}`;
-  const contextSelection = contextSelectionForAllEntries(settings);
-  const next = {
-    id,
-    name: tf("供应商 {0}", [settings.relayProfiles.length + 1]),
-    model: "",
-    baseUrl: defaultSettings.relayBaseUrl,
-    upstreamBaseUrl: defaultSettings.relayBaseUrl,
-    apiKey: "",
-    protocol: "responses" as RelayProtocol,
-    relayMode: "official" as RelayMode,
-    sessionProvider: "custom" as RelaySessionProvider,
-    officialMixApiKey: false,
-    hideOfficialUsageAlert: false,
-    testModel: "",
-    configContents: "",
-    authContents: "",
-    useCommonConfig: true,
-    contextSelection,
-    contextSelectionInitialized: true,
-    contextWindow: "",
-    autoCompactLimit: "",
-    modelList: "",
-    modelWindows: "",
-    modelAutoCompact: "",
-    modelMetadata: "",
-    modelVlm: "",
-    vlmApiKey: "",
-    vlmModel: "",
-    vlmBaseUrl: "",
-    userAgent: "",
-    sub2apiEnabled: false,
-    sub2apiMultiplier: "",
-    modelRoutes: [],
-  };
-  return withGeneratedRelayFiles(next);
-}
-
-function createAggregateRelayProfile(settings: BackendSettings): RelayProfile {
-  const id = `aggregate-${Date.now().toString(36)}`;
-  const contextSelection = contextSelectionForAllEntries(settings);
-  const candidates = aggregateMemberCandidates(settings, id);
-  return normalizeAggregateRelayProfile(
-    {
-      id,
-      name: tf("聚合供应商 {0}", [settings.relayProfiles.filter(isAggregateRelayProfile).length + 1]),
-      model: "",
-      baseUrl: "",
-      upstreamBaseUrl: "",
-      apiKey: "",
-      protocol: "responses",
-      relayMode: "aggregate",
-      sessionProvider: "custom",
-      officialMixApiKey: false,
-      hideOfficialUsageAlert: false,
-      testModel: "",
-      configContents: "",
-      authContents: "",
-      useCommonConfig: true,
-      contextSelection,
-      contextSelectionInitialized: true,
-      contextWindow: "",
-      autoCompactLimit: "",
-      modelList: "",
-      modelWindows: "",
-      modelAutoCompact: "",
-      modelMetadata: "",
-      modelVlm: "",
-      vlmApiKey: "",
-      vlmModel: "",
-      vlmBaseUrl: "",
-      userAgent: "",
-      sub2apiEnabled: false,
-      sub2apiMultiplier: "",
-      modelRoutes: [],
-      aggregate: {
-        strategy: "failover",
-        members: candidates.slice(0, 1).map((profile) => ({ profileId: profile.id, weight: 1 })),
-      },
-    },
-    settings,
-  );
-}
-
-function addRelayProfile(settings: BackendSettings, profile: RelayProfile): BackendSettings {
-  const nextWithFiles = isAggregateRelayProfile(profile)
-    ? normalizeAggregateRelayProfile(profile, settings)
-    : deriveRelayProfileFromFiles(
-        profile.configContents.trim() || profile.authContents.trim() ? profile : withGeneratedRelayFiles(profile),
-      );
-  const activeId = settings.relayProfiles.some((item) => item.id === settings.activeRelayId)
-    ? settings.activeRelayId
-    : activeRelayProfile(settings).id;
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: [...settings.relayProfiles, nextWithFiles],
-    activeRelayId: activeId,
-  });
-}
-
-function duplicateRelayProfile(settings: BackendSettings, id: string): BackendSettings {
-  const sourceIndex = settings.relayProfiles.findIndex((profile) => profile.id === id);
-  const source = settings.relayProfiles[sourceIndex] || activeRelayProfile(settings);
-  const nextId = `relay-${Date.now().toString(36)}`;
-  const next = {
-    ...source,
-    id: nextId,
-    name: tf("{0} 副本", [source.name || t("未命名供应商")]),
-  };
-  const normalizedNext = isAggregateRelayProfile(next) ? normalizeAggregateRelayProfile(next, settings) : next;
-  const relayProfiles = [...settings.relayProfiles];
-  relayProfiles.splice(sourceIndex >= 0 ? sourceIndex + 1 : relayProfiles.length, 0, normalizedNext);
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles,
-  });
-}
-
-function reorderRelayProfiles(settings: BackendSettings, sourceId: string, targetId: string): BackendSettings {
-  if (sourceId === targetId) return settings;
-  const sourceIndex = settings.relayProfiles.findIndex((profile) => profile.id === sourceId);
-  const targetIndex = settings.relayProfiles.findIndex((profile) => profile.id === targetId);
-  if (sourceIndex < 0 || targetIndex < 0) return settings;
-  const relayProfiles = [...settings.relayProfiles];
-  const [moved] = relayProfiles.splice(sourceIndex, 1);
-  relayProfiles.splice(targetIndex, 0, moved);
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles,
-  });
-}
-
-function removeRelayProfile(settings: BackendSettings, id: string): BackendSettings {
-  const profiles = settings.relayProfiles.filter((profile) => profile.id !== id);
-  const scrubbedProfiles = profiles.map((profile) =>
-    isAggregateRelayProfile(profile)
-      ? normalizeAggregateRelayProfile(
-          {
-            ...profile,
-            aggregate: {
-              ...normalizeAggregateConfig(profile.aggregate, []),
-              members: normalizeAggregateConfig(profile.aggregate, []).members.filter((member) => member.profileId !== id),
-              routes: normalizeAggregateConfig(profile.aggregate, []).routes ?? [],
-            },
-          },
-          { ...settings, relayProfiles: profiles },
-        )
-      : {
-          ...profile,
-          modelRoutes: normalizeRelayModelRoutes(profile.modelRoutes).filter((route) => route.targetRelayId !== id),
-        },
-  );
-  return syncLegacyRelayFields({
-    ...settings,
-    relayProfiles: scrubbedProfiles.length ? scrubbedProfiles : defaultSettings.relayProfiles,
-    activeRelayId: settings.activeRelayId === id ? scrubbedProfiles[0]?.id || "default" : settings.activeRelayId,
-  });
-}
-
-const aggregateStrategyOptions: Array<{ value: RelayAggregateStrategy; label: string; description: string }> = [
-  {
-    value: "failover",
-    label: t("失败切换"),
-    description: t("按成员顺序请求，失败后切到下一个供应商。"),
-  },
-  {
-    value: "conversationRoundRobin",
-    label: t("按对话轮转"),
-    description: t("同一对话保持一个成员，不同对话依次分配。"),
-  },
-  {
-    value: "requestRoundRobin",
-    label: t("按请求轮转"),
-    description: t("每次请求按成员顺序切换，适合均匀摊请求量。"),
-  },
-  {
-    value: "weightedRoundRobin",
-    label: t("权重轮转"),
-    description: t("按成员权重分配请求，权重越高承担越多。"),
-  },
-];
-
-function isAggregateRelayProfile(profile: Pick<RelayProfile, "relayMode" | "aggregate">): boolean {
-  return profile.relayMode === "aggregate" || !!profile.aggregate;
-}
-
-function normalizeAggregateRelayProfile(profile: RelayProfile, settings: BackendSettings | null): RelayProfile {
-  const candidates = settings ? aggregateMemberCandidates(settings, profile.id) : [];
-  const aggregate = normalizeAggregateConfig(profile.aggregate, candidates);
-  return {
-    ...profile,
-    baseUrl: "",
-    upstreamBaseUrl: "",
-    apiKey: "",
-    protocol: "responses",
-    relayMode: "aggregate",
-    sessionProvider: normalizeRelaySessionProvider(profile.sessionProvider),
-    officialMixApiKey: false,
-    hideOfficialUsageAlert: false,
-    configContents: "",
-    authContents: "",
-    sub2apiEnabled: false,
-    sub2apiMultiplier: "",
-    aggregate,
-  };
-}
-
-function normalizeAggregateConfig(
-  aggregate: RelayAggregateConfig | null | undefined,
-  candidates: RelayProfile[],
-): RelayAggregateConfig {
-  const candidateIds = new Set(candidates.map((profile) => profile.id));
-  const seen = new Set<string>();
-  const strategy: RelayAggregateStrategy =
-    aggregate?.strategy && aggregateStrategyOptions.some((option) => option.value === aggregate.strategy)
-      ? aggregate.strategy
-      : "failover";
-  const members = (aggregate?.members ?? [])
-    .filter((member) => member.profileId && !seen.has(member.profileId))
-    .filter((member) => !candidateIds.size || candidateIds.has(member.profileId))
-    .map((member) => {
-      seen.add(member.profileId);
-      return { profileId: member.profileId, weight: clampAggregateWeight(member.weight) };
-    });
-  const routes = (aggregate?.routes ?? [])
-    .filter((route) => route.pattern.trim() !== "" || route.profileId.trim() !== "")
-    .map((route) => ({
-      pattern: route.pattern.trim(),
-      profileId: route.profileId,
-      priority: clampAggregateRoutePriority(route.priority),
-    }));
-  return { strategy, members, routes };
-}
-
-function aggregateMemberCandidates(settings: BackendSettings, aggregateId: string): RelayProfile[] {
-  return settings.relayProfiles.filter(
-    (profile) => profile.id !== aggregateId && !isAggregateRelayProfile(profile) && isApiRelayProfile(profile),
-  );
-}
-
-function isApiRelayProfile(profile: RelayProfile): boolean {
-  return Boolean(profile.baseUrl.trim() && profile.apiKey.trim());
-}
-
-function clampAggregateWeight(value: number): number {
-  if (!Number.isFinite(value)) return 1;
-  return Math.max(1, Math.min(999, Math.round(value)));
-}
-
-function aggregateStrategyLabel(strategy: RelayAggregateStrategy): string {
-  return aggregateStrategyOptions.find((option) => option.value === strategy)?.label ?? t("失败切换");
-}
-
-function aggregateStrategyHelp(strategy: RelayAggregateStrategy): string {
-  if (strategy === "failover") return t("失败切换会保留成员顺序，优先使用第一个可用供应商。");
-  if (strategy === "conversationRoundRobin") return t("按对话轮转会让同一对话尽量保持固定成员，降低上下文漂移。");
-  if (strategy === "requestRoundRobin") return t("按请求轮转会逐请求切换成员，适合供应商能力接近的场景。");
-  return t("权重轮转会读取每个成员的权重值，权重越高的成员获得更多请求。");
-}
-
-function aggregateRelayProfileValidation(profile: RelayProfile): string | null {
-  const aggregate = normalizeAggregateConfig(profile.aggregate, []);
-  if (aggregate.members.length < 1) {
-    return t("聚合供应商至少需要勾选 1 个已填写 Base URL / Key 的 API 供应商。");
-  }
-  const issues = validateAggregateRoutes(
-    aggregate.routes ?? [],
-    new Set(aggregate.members.map((member) => member.profileId)),
-  );
-  if (!issues) return null;
-  const first = issues[0];
-  if (first.code === "emptyPattern") {
-    return t("路由规则的模型匹配模式不能为空。");
-  }
-  if (first.code === "invalidPriority") {
-    return tf("路由规则「{0}」的优先级必须是大于等于 0 的整数。", [first.pattern]);
-  }
-  return tf("路由规则「{0}」的目标供应商必须是聚合成员，请先将其勾选为成员。", [first.pattern]);
-}
-
 function numberOrDefault(value: string, fallback: number) {
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function splitLogLines(text: string) {
-  return text.trimEnd().split(/\r?\n/).filter((line, index, lines) => line.length > 0 || index < lines.length - 1);
+/** 截图 / 预览用的 `?previewRoute=`（可以是旧 id）。 */
+function initialPreviewRoute(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("previewRoute");
 }
 
-function zedStrategyLabel(strategy: ZedOpenStrategy) {
-  if (strategy === "reuseWindow") return t("复用窗口");
-  if (strategy === "newWindow") return t("新窗口");
-  if (strategy === "default") return t("Zed 默认行为");
-  return t("加入当前工作区");
-}
-
-function zedRemoteHostLabel(project: ZedRemoteProject) {
-  const user = project.ssh.user ? `${project.ssh.user}@` : "";
-  const port = project.ssh.port ? `:${project.ssh.port}` : "";
-  return `${user}${project.ssh.host}${port}`;
-}
-
-function zedRemoteSourceLabel(source: string) {
-  if (source === "currentThread") return t("当前会话");
-  if (source === "codexRemoteProject") return "Codex remote project";
-  if (source === "threadWorkspaceHint") return "Thread workspace hint";
-  if (source === "sqliteThreadCwd") return "SQLite cwd";
-  if (source === "recent") return t("最近打开");
-  return source || t("未知来源");
-}
-
-function formatTime(value: number) {
-  if (!value) return "-";
-  return new Date(value).toLocaleString("zh-CN");
-}
-
-function formatDuration(startedAtMs: number): string {
-  if (!startedAtMs) return "-";
-  const elapsed = Date.now() - startedAtMs;
-  if (elapsed < 0) return formatTime(startedAtMs);
-  const mins = Math.floor(elapsed / 60000);
-  if (mins < 1) return t("刚刚启动");
-  if (mins < 60) return tf("已运行 {0} 分钟", [mins]);
-  const hours = Math.floor(mins / 60);
-  const remainMins = mins % 60;
-  return tf("已运行 {0} 小时 {1} 分钟", [hours, remainMins]);
-}
-
-function stringifyError(error: unknown) {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
-function loadInitialTheme(): Theme {
-  if (typeof window === "undefined") return "dark";
-  return window.localStorage.getItem("codex-plus-theme") === "light" ? "light" : "dark";
-}
-
+/** 启动落在首页；`?previewRoute=` 指定页面（旧 id 换成现在的页面），要看更新时落在设置页。 */
 function loadInitialRoute(): Route {
-  if (typeof window === "undefined") return "overview";
+  if (typeof window === "undefined") return "home";
   const params = new URLSearchParams(window.location.search);
-  if (params.get("showUpdate") === "1" || window.location.hash === "#about") {
-    return "about";
+  const previewRoute = initialPreviewRoute();
+  const previewTarget = previewRoute ? resolveRouteAlias<string>(previewRoute) : null;
+  if (previewTarget && isKnownRoute(previewTarget)) {
+    return previewTarget;
   }
-  return "overview";
+  if (params.get("showUpdate") === "1" || window.location.hash === "#about") {
+    return "settings";
+  }
+  return "home";
 }
+
+/** 「关于」已经并进「设置」：启动时要看更新，就滚到版本与更新。 */
+function initialSettingsFocus(): string | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  return params.get("showUpdate") === "1" || window.location.hash === "#about" || initialPreviewRoute() === "about" ? "app-settings-update" : null;
+}
+
+// 供应商编辑纯函数依赖的默认设置与上下文全选（见 relay-profile-editing.ts）。
+configureRelayProfileEditing({
+  defaultRelayBaseUrl: () => defaultSettings.relayBaseUrl,
+  defaultRelayProfiles: () => defaultSettings.relayProfiles,
+  contextSelectionForAllEntries,
+});
