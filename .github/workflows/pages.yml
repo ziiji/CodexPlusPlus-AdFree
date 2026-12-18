@@ -31,7 +31,7 @@ jobs:
         working-directory: apps/codex-plus-manager
         run: |
           npm ci --ignore-scripts
-          npm run vite:build -- --base ./ --outDir ../../site/manager-preview
+          npm run vite:build -- --config web-preview/vite.config.ts
 
       - name: Refresh site data
         env:

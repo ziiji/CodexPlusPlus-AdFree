@@ -582,20 +582,6 @@ const agentCacheReport = {
   ],
 };
 
-// 推荐内容演示数据：中性名称，横幅用内联 SVG（尺寸和真实广告图一样大），不请求外部图片。
-const demoBanner = (label: string, hue: number) =>
-  `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="hsl(${hue} 60% 18%)"/><stop offset="1" stop-color="hsl(${hue + 40} 60% 30%)"/></linearGradient></defs><rect width="1600" height="640" fill="url(#g)"/><text x="400" y="360" font-family="Helvetica" font-size="120" font-weight="700" fill="white">${label}</text></svg>`)}`;
-const demoAds = [
-  // preset：「添加供应商」目录里的赞助商预设，和线上清单一样只来自赞助位。
-  { id: "demo-a", type: "sponsor", title: L("示例中转站 A", "Example Relay A"), description: L("稳定的 API 中转服务，支持主流模型与图像能力，适合日常开发和团队协作。", "A stable API relay for mainstream models and image generation, for daily development and team work."), url: "https://example.com/a", image: demoBanner("Relay A", 220), highlights: [L("价格划算", "Good value"), L("稳定接入", "Stable"), L("高缓存命中", "High cache hits")], preset: { id: "demo-relay-a", name: L("示例中转站 A", "Example Relay A"), baseUrl: "https://a.example.com/v1", protocol: "responses", model: "gpt-5.5" } },
-  { id: "demo-b", type: "sponsor", title: L("示例聚合平台 B", "Example Hub B"), description: L("一个 Key 访问多家模型，兼容 Claude Code 等工具。", "One key for many model vendors, works with Claude Code and more."), url: "https://example.com/b", image: demoBanner("Hub B", 280), highlights: [L("多模型", "Many models"), L("兼容 Claude Code", "Claude Code ready")], preset: { id: "demo-hub-b", name: L("示例聚合平台 B", "Example Hub B"), baseUrl: "https://b.example.com/v1", protocol: "chatCompletions", model: "" } },
-  { id: "demo-c", type: "sponsor", title: L("示例服务 C", "Example Service C"), description: L("开放、稳定、高性价比的模型中转。", "An open, stable and affordable model relay."), url: "https://example.com/c", image: demoBanner("Service C", 20), highlights: [L("按量计费", "Pay as you go")] },
-  { id: "demo-e", type: "sponsor", title: L("示例云 E", "Example Cloud E"), description: L("150+ 主流模型，企业级 MaaS，按需选用，适合团队统一采购和管理。这一句故意写得很长，用来检查一行说明超出宽度时会不会把页面撑宽。", "150+ mainstream models, enterprise MaaS, pick what you need; built for teams that buy and manage centrally. This line is deliberately long to check it never widens the page."), url: "https://example.com/e", image: demoBanner("Cloud E", 200), highlights: [L("150+ 模型", "150+ models"), L("企业级", "Enterprise")] },
-  { id: "demo-f", type: "sponsor", title: L("示例站 F", "Example Site F"), description: L("兼容 OpenAI / Anthropic 协议。", "OpenAI / Anthropic compatible."), url: "https://example.com/f", highlights: [L("支持开票", "Invoices available")] },
-  { id: "demo-g", type: "sponsor", title: L("示例平台 G", "Example Platform G"), description: L("国内直连，低延迟。", "Direct, low-latency access."), url: "https://example.com/g", image: demoBanner("G", 120), highlights: [] },
-  { id: "demo-d", type: "normal", title: L("示例教程", "Example guide"), description: L("如何把多个 Agent 接到同一个供应商池。", "How to connect several agents to one provider pool."), url: "https://example.com/d", highlights: [] },
-];
-
 // MCP 演示数据：Claude Code 与 Grok 各自已有的服务器（Codex 一列来自设置里的公共配置）。
 // Skills 页演示数据：内置、已安装（启用到不同 Agent）、仓库里未安装的各几条。
 const demoSkill = (id: string, repoKey: string, description: string, extra: Record<string, unknown> = {}) =>
@@ -854,12 +840,6 @@ export async function invoke<T = unknown>(command: string, args: Record<string, 
     case "startup_options": return ok({ showUpdate: false }) as T;
     case "consume_pending_manager_navigation": return null as T;
     case "load_overview": return overview as T;
-    // 置顶赞助位默认空；?showAds 放两条，?showAds=N 放 N 条（看首页横幅几个时怎么排）。
-    case "load_ads": {
-      const param = new URLSearchParams(location.search).get("showAds");
-      const count = param === null ? 0 : Number(param) > 1 ? Number(param) : 2;
-      return ok({ version: 1, ads: demoAds, topAds: demoAds.filter((ad) => ad.type === "sponsor").slice(0, count) }) as T;
-    }
     case "fetch_relay_profile_models":
       // 「从上游获取」先列出来勾选：演示上游比列表多几个模型。
       return ok({ models: ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek-reasoner", "deepseek-chat"] }) as T;
